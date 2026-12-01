@@ -202,5 +202,18 @@ class FancySelectTests(unittest.TestCase):
                 self.assertEqual(ui.select("Image now on slot A", [("None / not known", None), ("native-ubi", "dir"), ("Another folder...", "other")]), want)
 
 
+
+class SlotBRunTests(unittest.TestCase):
+    def test_finds_the_runs_slot_b_entry_makes(self):
+        import tempfile
+        probe = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(probe))
+        for name in ("slot-rootfs_b_tail-identical-aaaa", "slot-rootfs_b_tail-write-bbbb", "slot-rootfs_a-identical-cccc"):
+            (probe / name).mkdir()
+            (probe / name / "receipt.json").write_text("{}")
+        (probe / "slot-rootfs_b_tail-identical-dddd").mkdir()  # no receipt: not a finished run
+        self.assertEqual([d.name for d in wizard.b_runs(probe, "identical")], ["slot-rootfs_b_tail-identical-aaaa"])
+        self.assertEqual([d.name for d in wizard.b_runs(probe, "write")], ["slot-rootfs_b_tail-write-bbbb"])
+
 if __name__ == "__main__":
     unittest.main()

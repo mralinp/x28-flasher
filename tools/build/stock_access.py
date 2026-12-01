@@ -144,7 +144,8 @@ def main():
         subprocess.run(["mkfs.ubifs", "-r", str(tree), "-m", str(MIN_IO), "-e", str(leb), "-c", str(reserved), "-F", "-U", "-o", str(t / "overlay.ubifs")], check=True)
         new, changed = splice(raw, (t / "overlay.ubifs").read_bytes(), leb)
         listing = subprocess.run(["find", str(tree), "-mindepth", "1"], capture_output=True, text=True).stdout.replace(str(tree), "").splitlines()
-    args.output.mkdir(parents=True)
+    args.output.mkdir(parents=True, exist_ok=True)  # wizard.access() creates it on the host and mounts it as /out
+    assert not any(args.output.iterdir()), "output folder is not empty"
     (args.output / "rootfs_b-access.bin").write_bytes(new)
     kept = [i for i in range(len(raw) // PEB) if i not in changed]
     assert all(new[i * PEB:(i + 1) * PEB] == raw[i * PEB:(i + 1) * PEB] for i in kept)

@@ -183,7 +183,7 @@ def tool_paths(args):
     out = []
     for flag in ("backup", "loader"):
         if getattr(args, flag, None):
-            out += [f"--{flag}", getattr(args, flag)]
+            out += [f"--{flag}", str(getattr(args, flag))]  # wizard.flash_b passes a Path; argparse needs text
     if FROZEN and len(out) < 4:
         sys.exit("pass --backup DIR (your verified backup) and --loader FILE (the vendor download agent)")
     return out
@@ -267,6 +267,7 @@ def selftest():
     assert saved[:2] == ['rootfs_a', 'write'] and saved[saved.index('--backup-rootfs') + 1] == 'b'
     assert '--candidate-dir' not in saved
     assert b[0] == "rootfs_b" and "--base-dir" not in b  # #89: slot B is written from the backup, never from a base image
+    assert tool_paths(argparse.Namespace(backup=Path("Bk"), loader="L")) == ["--backup", "Bk", "--loader", "L"]  # the page passes a Path
     asked = []
     power_off_countdown(2, ask=asked.append, sleep=lambda _: None)
     assert len(asked) == 1

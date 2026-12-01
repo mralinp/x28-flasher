@@ -60,8 +60,10 @@ def load_inputs(backup, loader, mode, candidate_dir):
         spec.validate(original, candidate)
     for name, addr, size, sha in spec.guards:
         p = by_name[name]
-        if name == 'rootfs_b':  # the static head only; the tail is the target
-            if p['offset'] != addr or size > p['size'] or digest(Path(p['image']).read_bytes()[:size]) != sha:
+        if name in slot_b.PREFIX_GUARDS:  # rootfs_b: the static head (the tail is the target); boot_a: the image extent
+            if p['offset'] != addr or size > p['size']:
+                raise ValueError('prefix guard identity mismatch: ' + name)
+            if (name == 'rootfs_b' or p['sha256'] is not None) and digest(Path(p['image']).read_bytes()[:size]) != sha:
                 raise ValueError('prefix guard identity mismatch: ' + name)
         elif (p['offset'], p['size']) != (addr, size) or (isinstance(sha, str) and p['sha256'] is not None and p['sha256'] != sha):
             raise ValueError('guard identity mismatch: ' + name)

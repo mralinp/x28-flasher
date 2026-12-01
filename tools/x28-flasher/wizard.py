@@ -430,7 +430,8 @@ def flash(fl, ui, cfg, preset=None):
 
 def b_runs(probe, mode):
     """Finished rootfs_b runs of one mode, newest first; slot_b_entry checks the receipt itself before it builds on one."""
-    return sorted((p.parent for p in probe.glob(f"slot-rootfs_b-{mode}-*/receipt.json")), key=lambda d: d.stat().st_mtime, reverse=True)
+    return sorted((p.parent for p in probe.glob(f"slot-rootfs_b_tail-{mode}-*/receipt.json")),  # slot_b_entry: slot-<spec.name>-<mode>-*
+                  key=lambda d: d.stat().st_mtime, reverse=True)
 
 
 def slot_b_snapshot(fl, ui, cfg):
