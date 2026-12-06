@@ -75,15 +75,32 @@ def base_head(image, manifest):
     return pebs * peb
 
 
+def built_from(candidate_dir, by_name, chain):
+    """A built image may only go to the unit whose stock it was made from: wizard.build_local records the backup's stock rootfs and
+    boot chain in built-from.json beside the image. Without that record the image is a release download or an older local build;
+    those carry the first unit's stock files, so they are only allowed where the chain is the first unit's."""
+    path = candidate_dir / 'built-from.json'
+    if not path.is_file():
+        if chain != session.REFERENCE_CHAIN:
+            raise ValueError('this image does not record which stock it was built from, and this unit has another boot chain: '
+                             'build the image from this backup (Build from my backup) instead of using a release download')
+        return
+    record = json.loads(path.read_text())
+    if record.get('rootfs_b') != by_name['rootfs_b']['sha256'] or record.get('chain') != chain:
+        raise ValueError('this image was built from another unit\'s stock, not from this backup')
+
+
 def load_inputs(backup, loader, target, mode, candidate_dir, base_dir=None, backup_rootfs=None):
     """Verified originals, the pinned candidate and the spec; raises on any identity mismatch.
 
-    base_dir (rootfs_a only, #137): package_ubi output of the image already on rootfs_a; identical/write start from it."""
+    base_dir (rootfs_a only, #137): package_ubi output of the image already on rootfs_a; identical/write start from it.
+    A rootfs_a/rootfs_b image flash takes this unit's boot chain from its backup (session.chain_pins) and records it in the receipt."""
     if backup_rootfs is not None and (backup_rootfs not in ('a', 'b') or target not in ('rootfs_a', 'rootfs_b')
                                     or mode not in ('identical', 'write') or candidate_dir is not None or base_dir is not None):
         raise ValueError('backup rootfs is only for A/B rehearsal/write, without a candidate or base directory')
     table, by_name = verified_backup(backup, loader)
     original = Path(by_name[target]['image']).read_bytes()
+    chain = None
     if backup_rootfs is not None:
         source = by_name['rootfs_' + backup_rootfs]
         rootfs_a_image = Path(source['image']).read_bytes()
@@ -112,6 +129,8 @@ def load_inputs(backup, loader, target, mode, candidate_dir, base_dir=None, back
         if any(digest(images[n]) != by_name[n]['sha256'] for n in images):
             raise ValueError('backup image changed after verification')
         pins = session.unit_pins(images, boot_order=False)
+        pins['chain'] = chain = session.chain_pins(by_name)
+        built_from(candidate_dir, by_name, chain)
         spec, candidate = session.rootfs_b_spec(rootfs_a_sha, pins), rootfs_a_image
     elif target == 'rootfs_a':
         head = base_head(base, json.loads((base_dir / 'manifest.json').read_text())) if base else 0
@@ -119,6 +138,8 @@ def load_inputs(backup, loader, target, mode, candidate_dir, base_dir=None, back
         if any(digest(images[n]) != by_name[n]['sha256'] for n in images):  # pin the bytes verified_backup hashed, not a second read
             raise ValueError('backup image changed after verification')
         pins = session.unit_pins(images, boot_order=False)  # the flash leaves misc alone (a guard re-reads it); the boot order is a separate step
+        pins['chain'] = chain = session.chain_pins(by_name)
+        built_from(candidate_dir, by_name, chain)
         spec, candidate = session.rootfs_a_spec(rootfs_a_sha, digest(base) if base else '', head, pins), rootfs_a_image
     else:
         spec = session.misc_spec(rootfs_a_sha)
@@ -142,7 +163,8 @@ def load_inputs(backup, loader, target, mode, candidate_dir, base_dir=None, back
         raise ValueError('target identity mismatch')
     host = digest(host_identity().encode())
     identity = {'target': target, 'original': spec.original_sha, 'candidate': spec.candidate_sha, 'rootfs_a': rootfs_a_sha,
-                'base': spec.base_sha, 'base_head': spec.base_head, 'da': DA_HASH, 'host': host, 'tools': slot_tools_digest(), 'unit': by_name['proinfo']['sha256']}
+                'base': spec.base_sha, 'base_head': spec.base_head, 'da': DA_HASH, 'host': host, 'tools': slot_tools_digest(),
+                'unit': by_name['proinfo']['sha256'], 'chain': chain}
     if backup_rootfs is not None:
         identity['backup_rootfs'] = backup_rootfs
     return by_name, table, original, candidate, spec, identity, base
@@ -255,6 +277,11 @@ def main():
     check_no_ssh(args.no_ssh, args.target, args.mode, spec)
     check_no_uart(args.no_uart, args.target, args.uart_log)
     print(f'{args.mode}: {args.target} only at {spec.addr:#x}, {spec.size:#x} bytes; candidate {spec.candidate_sha[:12]}; no reboot or retry')
+    if chain := identity['chain']:
+        print(f'Boot chain of this unit, taken from the backup: boot {chain["boot_a"][:12]}, lk {chain["lk_a"][:12]}, '
+              f'tee {chain["tee_a"][:12]}; kernel {session.KERNEL_VERSION}')
+        if args.candidate_dir and (args.candidate_dir / 'built-from.json').is_file():
+            print('Image built from this backup: its built-from.json matches.')
     if args.backup_rootfs is not None:
         print(f'Source: verified backup rootfs_{args.backup_rootfs}. Only the selected target rootfs is written; boot order stays unchanged.')
     if spec.base_head and not spec.base_sha and args.full_checks:

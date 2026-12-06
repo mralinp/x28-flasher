@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Offline tests of the entry gates; no hardware, SSH, USB or private data."""
+import gzip
 import json
 from pathlib import Path
 import tempfile
@@ -41,6 +42,7 @@ class PriorTests(unittest.TestCase):
         spec = SPEC._replace(name='rootfs_b', addr=0, size=len(images['rootfs_b']))
         with patch.object(e, 'verified_backup', return_value=([], parts)), \
              patch.object(slot_session, 'unit_pins', return_value={}), \
+             patch.object(slot_session, 'chain_pins', return_value=slot_session.REFERENCE_CHAIN), \
              patch.object(slot_session, 'rootfs_b_spec', return_value=spec), \
              patch.object(e, 'host_identity', return_value='host'), \
              patch.object(e, 'slot_tools_digest', return_value='tools'):
@@ -255,6 +257,88 @@ class NoUartTests(unittest.TestCase):
         for target, log in (('misc', None), ('rootfs_a', Path('u.log'))):
             with self.assertRaises(ValueError, msg=target):
                 e.check_no_uart(True, target, log)
+
+
+def boot_image(version=b'4.19.205'):
+    """A boot image the way chain_pins reads it: Android header, then the gzip-packed kernel with its banner."""
+    packed = gzip.compress(b'\0' * 64 + b'Linux version ' + version + b' (test) #0 SMP')
+    header = bytearray(2048)
+    header[:8], header[8:12], header[36:40] = b'ANDROID!', len(packed).to_bytes(4, 'little'), (2048).to_bytes(4, 'little')
+    return bytes(header) + packed
+
+
+class ChainBindingTests(unittest.TestCase):
+    """A rootfs image flash takes the unit's chain from its backup, and a built image must come from that same backup."""
+    OWN = {'boot_a': '1' * 64, 'boot_b': '1' * 64, 'lk_a': '2' * 64, 'lk_b': '2' * 64, 'tee_a': '3' * 64, 'tee_b': '3' * 64,
+           'rootfs_sig_a': '4' * 64, 'rootfs_sig_b': '4' * 64, 'md1dsp_a': '5' * 64, 'md1dsp_b': '5' * 64, 'mcf1_a': '6' * 64,
+           'mcf1_b': '6' * 64, 'mcf2_a': '7' * 64, 'mcf2_b': '7' * 64, 'proinfo': slot_session.digest(b'\xff' * 0x100000)}
+    A_SELECTED = bytes.fromhex('00414230ffffffff0f00010000000100')  # a unit that boots A: A priority 0f, B priority 00
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        places = {g[0]: (g[1], g[2]) for g in slot_session.COMMON}  # real offsets and sizes; the files below stay small
+        places.update(misc=(0x700000, 0x100000), rootfs_a=(0x13600000, 0x4000000), rootfs_b=(0x1fc00000, 0x4000000))  # the guard covers only its head
+        misc = bytearray(b'\xff' * 0x100000)
+        for off in slot_session.MISC_COPIES:
+            misc[off:off + 16] = self.A_SELECTED
+        self.pins = {'rootfs_a': e.digest(b'original-a'), 'rootfs_b': e.digest(b'UBI#original-b'), 'boot_para': e.digest(b'boot'), 'misc': e.digest(bytes(misc))}
+        self.pins['rootfs_b_head'] = self.pins['rootfs_b']
+        self.parts = {name: {'sha256': sha, 'offset': places[name][0], 'size': places[name][1]} for name, sha in self.OWN.items()}
+        self.parts['boot_a']['image'] = str(self.root / 'boot_a.bin')  # read for the kernel banner
+        (self.root / 'boot_a.bin').write_bytes(boot_image())
+        for name, data in (('misc', bytes(misc)), ('rootfs_a', b'original-a'), ('rootfs_b', b'UBI#original-b'), ('boot_para', b'boot')):
+            (self.root / name).write_bytes(data)
+            self.parts[name] = {'image': str(self.root / name), 'sha256': self.pins[name], 'offset': places[name][0], 'size': places[name][1]}
+        self.image = self.root / 'image'
+        self.image.mkdir()
+        (self.image / 'rootfs-a-experimental.bin').write_bytes(b'candidate')
+        (self.image / 'manifest.json').write_text(json.dumps({'padded_sha256': e.digest(b'candidate')}))
+        self.addCleanup(patch.stopall)
+        patch.object(e, 'verified_backup', return_value=([], self.parts)).start()
+        patch.object(slot_session, 'unit_pins', return_value=self.pins).start()  # the full-size check is tested in test_slot_session
+        patch.object(e, 'host_identity', return_value='host').start()
+        patch.object(e, 'slot_tools_digest', return_value='tools').start()
+
+    def load(self, target='rootfs_a'):
+        return e.load_inputs(self.root, self.root / 'loader', target, 'identical', self.image)
+
+    def bound(self, **change):
+        (self.image / 'built-from.json').write_text(json.dumps({'rootfs_b': self.pins['rootfs_b'], 'chain': self.OWN, **change}))
+
+    def test_the_chain_comes_from_the_backup_and_the_image_must_be_built_from_it(self):
+        self.bound()
+        for target in ('rootfs_a', 'rootfs_b'):
+            with self.subTest(target=target):
+                spec, identity = self.load(target)[4:6]
+                self.assertEqual(identity['chain'], self.OWN)
+                self.assertEqual({g[0]: g[3] for g in spec.guards if g[0] in self.OWN}, self.OWN)
+                self.assertEqual(dict((g[0], g[3]) for g in spec.guards)['misc'], self.pins['misc'])  # an A-selected record is fine for a flash
+        for change in ({'rootfs_b': 'f' * 64}, {'chain': {**self.OWN, 'lk_a': 'e' * 64}}, {'chain': slot_session.REFERENCE_CHAIN}):
+            self.bound(**change)
+            with self.assertRaisesRegex(ValueError, "another unit's stock"):
+                self.load()
+
+    def test_an_image_of_unknown_origin_is_only_accepted_for_the_first_unit(self):
+        with self.assertRaisesRegex(ValueError, 'does not record which stock'):
+            self.load()
+        for name, sha in slot_session.REFERENCE_CHAIN.items():  # a unit of the first unit's family, with a release download
+            self.parts[name]['sha256'] = sha
+        self.assertEqual(self.load()[5]['chain'], slot_session.REFERENCE_CHAIN)
+        self.bound()  # built from another backup than this one
+        with self.assertRaisesRegex(ValueError, "another unit's stock"):
+            self.load()
+
+    def test_a_backup_with_another_boot_chain_or_kernel_is_refused(self):
+        self.bound()
+        self.parts['lk_b']['sha256'] = 'x' * 64
+        with self.assertRaisesRegex(ValueError, 'lk_a and lk_b differ'):
+            self.load()
+        self.parts['lk_b']['sha256'] = self.OWN['lk_b']
+        (self.root / 'boot_a.bin').write_bytes(boot_image(b'5.10.1'))
+        with self.assertRaisesRegex(ValueError, 'kernel 5.10.1'):
+            self.load()
 
 
 if __name__ == '__main__':

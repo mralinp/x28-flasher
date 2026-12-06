@@ -53,6 +53,16 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(wizard.Config(path).get("loader"), "/x")
         self.assertEqual(wizard.Config(path).get("missing", "d"), "d")
 
+    def test_an_image_is_bound_to_the_stock_of_the_backup_it_was_built_from(self):
+        import slot_session
+        root = Path(tempfile.mkdtemp())
+        names = [*slot_session.CHAIN, 'rootfs_a', 'rootfs_b']
+        (root / 'mtd.txt').write_text('dev:    size   erasesize  name\n' + ''.join(f'mtd{i}: 00100000 00040000 "{n}"\n' for i, n in enumerate(names)))
+        (root / 'SHA256SUMS').write_text(''.join(f"{letter * 64}  images/mtd{i:02d}-{n}.bin\n" for i, (n, letter) in enumerate(zip(names, 'abcdefghijklmnopq'))))
+        record = wizard.stock_record(root)
+        self.assertEqual(record['rootfs_b'], 'q' * 64)
+        self.assertEqual(record['chain'], {n: c * 64 for n, c in zip(slot_session.CHAIN, 'abcdefghijklmnop')})
+
 
 class UartTests(unittest.TestCase):
     def test_console_text_scores_high_and_noise_low(self):

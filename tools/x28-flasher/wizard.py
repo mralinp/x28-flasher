@@ -276,6 +276,15 @@ def choose_key(ui, cfg):
     return key
 
 
+def stock_record(backup):
+    """What an image built from this backup is bound to; slot_entry.built_from checks it before a write. The hashes are the ones
+    recorded in the verified backup."""
+    import slot_session
+    from common import backup_table
+    table = {p['name']: p for p in backup_table(backup)}
+    return {'rootfs_b': table['rootfs_b']['sha256'], 'chain': {name: table[name]['sha256'] for name in slot_session.CHAIN}}
+
+
 def build_local(fl, ui, cfg, dest, given):
     import images
     import shutil
@@ -293,19 +302,29 @@ def build_local(fl, ui, cfg, dest, given):
     if not rootfs_b:
         print("  " + bad(f"no rootfs_b image in {backup}/images"))
         return 1
+    try:
+        record = stock_record(backup)
+    except (OSError, ValueError, KeyError) as err:  # no table, or a chain partition missing from it
+        print("  " + bad(f"the backup has no complete partition table: {err}"))
+        return 1
     cache = dest / "inputs"
     cache.mkdir(parents=True, exist_ok=True)
     try:
         print("  " + paint("Fetching the release's assembly bundle (userspace, package files, kernel modules, extra packages), checked against its SHA-256...", "dim"))
         inputs = images.fetch_inputs(cache, given["tag"])
         stock = cache / "rootfs-b-system.tar.gz"
-        if not stock.is_file():
+        source = cache / "rootfs-b-system.from"  # the rootfs_b hash the cached extraction was made from
+        # The extraction is cached, but only for the backup it was made from: another unit's stock must never go into this image.
+        if not stock.is_file() or not source.is_file() or source.read_text().strip() != record['rootfs_b']:
             print("  " + paint("Extracting the stock rootfs from your backup in the container...", "dim"))
+            stock.unlink(missing_ok=True)
+            source.unlink(missing_ok=True)
             if subprocess.call(["docker", "build", "-q", "-t", "x28-firmware-tools:ubi", "-f", str(REPO / "tools/firmware/Dockerfile"), str(REPO / "tools/firmware")], stdout=subprocess.DEVNULL) \
                     or subprocess.call(images.stock_command(rootfs_b, cache, REPO)) or not stock.is_file() or stock.stat().st_size < 10_000_000:
                 stock.unlink(missing_ok=True)
                 print("  " + bad("Could not extract the stock rootfs."))
                 return 1
+            source.write_text(record['rootfs_b'] + '\n')
     except (RuntimeError, ValueError, OSError) as err:
         print("  " + bad(str(err)))
         return 1
@@ -319,6 +338,7 @@ def build_local(fl, ui, cfg, dest, given):
         if subprocess.call(cmd, env={**os.environ, "X28_OVERLAY": inputs["overlay"]}) != 0:
             print("  " + bad(f"Build stopped at {cmd[0]} {cmd[1]}; nothing was flashed. Folder kept: {work}"))
             return 1
+    (out / "built-from.json").write_text(json.dumps(record, indent=2) + '\n')  # the write tool only accepts the image with this backup
     cfg.set("last_image", str(out))
     print("  " + good(f"Image built: {out}"))
     return 0
