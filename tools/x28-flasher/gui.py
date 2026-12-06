@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -90,7 +91,10 @@ class Job:
                     text = data.decode(errors="replace")
                 else:
                     text, pending = data[:err.start].decode(), data[err.start:]
-            self.feed(terminal.feed(text) if os.name == "nt" else text)
+            try:
+                self.feed(terminal.feed(text) if os.name == "nt" else text)
+            except Exception:  # a marker this page cannot make sense of must not kill the reader: the job would never end for it
+                traceback.print_exc()
         if os.name == "nt":
             self.feed(terminal.feed("", final=True))
         code = self.proc.wait()
@@ -188,10 +192,15 @@ class SessionLink(Job):
         if text == "X28SESSION connected":
             self.connected = True
         elif text.startswith("X28DONE "):
-            _, ident, code = text.split()
-            if self.active and self.active.id == ident:
+            # "X28DONE <id> <code>": a malformed line must never end the reader, or the job stays "running" for the page forever.
+            parts = text.split(None, 2)
+            if self.active and len(parts) >= 2 and self.active.id == parts[1]:
                 job, self.active = self.active, None
-                job.finish(int(code))
+                try:
+                    code = int(parts[2])
+                except (IndexError, ValueError):
+                    code = 1  # no code, or a message where it should be: the command failed
+                job.finish(code)
 
     def _reap(self):
         with self.cond:

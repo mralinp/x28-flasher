@@ -40,6 +40,17 @@ class RunCommandTests(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             self.run_script("raise KeyboardInterrupt\n")
 
+    def test_an_action_that_returns_a_message_ends_with_a_number(self):
+        # wizard.flash returns the error text when a tool exits with one; the done marker must still carry a plain exit code
+        import types
+        import unittest.mock
+        wizard = types.ModuleType("wizard")
+        wizard.run_action = lambda fl, action: "guard identity mismatch: boot_a"
+        with unittest.mock.patch.dict(sys.modules, {"wizard": wizard}):
+            self.assertEqual(session_host.run_command(None, {"kind": "action", "action": "flash"}), 1)
+            wizard.run_action = lambda fl, action: 3
+            self.assertEqual(session_host.run_command(None, {"kind": "action", "action": "flash"}), 3)
+
 
 
 

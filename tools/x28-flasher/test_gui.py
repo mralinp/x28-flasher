@@ -1,6 +1,7 @@
 """The page's server: job output and prompts, and who may talk to it. Run: python3 tools/x28-flasher/test_gui.py"""
 import http.client
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -305,6 +306,50 @@ class LiveSessionTests(unittest.TestCase):
         link.active = job
         link.feed(f"{gui.MARK}X28DONE someone-else 0\n")
         self.assertIsNone(job.code)
+
+    def test_a_done_line_that_carries_a_message_ends_the_job_instead_of_killing_the_reader(self):
+        # v0.5.3: a Flash job that stopped with an error text ended with "X28DONE <id> guard identity mismatch: boot_a". The reader
+        # thread died on that line, so the page showed "Working… nothing to answer." forever and Stop, Disconnect and Quit were refused.
+        link = self.link()
+        job = gui.RunJob("flash", link)
+        link.active = job
+        link.feed(f"{gui.MARK}X28DONE {job.id} guard identity mismatch: boot_a\n")
+        self.assertEqual(job.code, 1)
+        self.assertIsNone(link.active)
+        later = gui.RunJob("read", link)  # the link still ends the next command
+        link.active = later
+        link.feed(f"{gui.MARK}X28DONE {later.id} 0\n")
+        self.assertEqual(later.code, 0)
+        job = gui.RunJob("flash", link)  # no code at all: over as a failure, never a crash
+        link.active = job
+        link.feed(f"{gui.MARK}X28DONE {job.id}\n")
+        self.assertEqual(job.code, 1)
+        job = gui.RunJob("flash", link)
+        link.active = job
+        link.feed(f"{gui.MARK}X28DONE\n")  # not even an id: ignored, this command was not the one that ended
+        self.assertIsNone(job.code)
+
+    def test_the_reader_survives_output_it_cannot_parse(self):
+        read, write = os.pipe()
+        job = object.__new__(gui.Job)
+        job.fd, job.code, job.cond = read, None, threading.Condition()
+        job.proc = types.SimpleNamespace(wait=lambda: 0)
+        seen = []
+
+        def feed(text):
+            seen.append(text)
+            if len(seen) == 1:
+                raise ValueError("too many values to unpack")
+        job.feed = feed
+        pump = threading.Thread(target=job._pump, daemon=True)
+        pump.start()
+        os.write(write, b"first")
+        self.assertTrue(wait(lambda: len(seen) == 1))
+        os.write(write, b"second")
+        os.close(write)
+        pump.join(5)
+        self.assertEqual(seen, ["first", "second"])
+        self.assertEqual(job.code, 0)  # without the guard the thread would have died at "first" and the job never end
 
 
 FAKE_HOST = r'''
