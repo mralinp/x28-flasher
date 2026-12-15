@@ -12,8 +12,12 @@ Back up and flash your **ZLT X28 5G modem (MediaTek MT6890 / T750)** from a desk
 [![Downloads](https://img.shields.io/github/downloads/mralinp/x28-flasher/total)](https://github.com/mralinp/x28-flasher/releases)
 [![Supported systems: macOS, Linux and Windows](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey)](#install)
 [![CI](https://github.com/mralinp/x28-flasher/actions/workflows/ci.yml/badge.svg)](https://github.com/mralinp/x28-flasher/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/mralinp/x28-flasher/actions/workflows/codeql.yml/badge.svg)](https://github.com/mralinp/x28-flasher/actions/workflows/codeql.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/mralinp/x28-flasher/badge)](https://scorecard.dev/viewer/?uri=github.com/mralinp/x28-flasher)
 
 </div>
+
+Security issues should be reported through [private vulnerability reporting](https://github.com/mralinp/x28-flasher/security/advisories/new). See [SECURITY.md](SECURITY.md) for the disclosure policy.
 
 <a id="warning"></a>
 > [!WARNING]
