@@ -90,7 +90,9 @@ def main():
     data += [(TOOLS / "firmware" / n, "tools/firmware") for n in ("Dockerfile", "requirements.txt", "inventory.py")]
     data += [(TOOLS / "firmware" / "inventory.py", "firmware")]  # the guarded tools import build/stage_native, which looks for ../firmware/inventory.py
     data += [(f, "gui/fonts") for f in sorted((HERE / "gui" / "fonts").glob("*"))]  # the same fonts on every system
-    data += [(HERE / "gui" / "index.html", "gui"), (HERE / "device_info.py", "gui")]  # the page and the tool it runs
+    frontend = HERE / "gui"
+    data += [(f, "gui") for f in [frontend / "index.html", frontend / "styles.css", *sorted(frontend.glob("*.mjs"))]]
+    data += [(HERE / "device_info.py", "gui")]  # the tool the page runs
     from da_file import REPO_DA  # the copy in the repo is bundled unless --loader names another
     from restore_entry import DA_HASH
     loader = args.loader or REPO_DA

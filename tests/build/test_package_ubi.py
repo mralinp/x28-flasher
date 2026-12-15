@@ -6,36 +6,17 @@ import json
 from pathlib import Path
 import package_ubi as p
 
-
-def crc(data):return struct.pack('>I',p.crc(data))
-
-
-def image():
-    records=b''
-    for reserve,name in [(124,b'rootfs'),(116,b'rootfs_data')]:
-        record=bytearray(168);struct.pack_into('>III',record,0,reserve,1,0);record[12]=1
-        struct.pack_into('>H',record,14,len(name));record[16:16+len(name)]=name
-        records+=record+crc(record)
-    records+=(b'\0'*168+crc(b'\0'*168))*126
-    sq=bytearray(96);sq[:4]=b'hsqs';struct.pack_into('<I',sq,12,262144);struct.pack_into('<H',sq,20,4);struct.pack_into('<Q',sq,40,96)
-    overlay=bytearray(4096);struct.pack_into('<I',overlay,0,0x06101831);struct.pack_into('<I',overlay,16,4096);overlay[20]=6;struct.pack_into('<IIII',overlay,32,4096,p.LEB,13,116)
-    struct.pack_into('<I',overlay,4,p.crc(overlay[8:]))
-    blocks=[]
-    for vol,lnum,data in [(p.LAYOUT,0,records),(p.LAYOUT,1,records),(0,0,sq),*[(1,i,overlay if i==0 else b'') for i in range(13)]]:
-        block=bytearray(b'\xff'*p.PEB);ec=bytearray(60);ec[:4]=b'UBI#';ec[4]=1;struct.pack_into('>II',ec,16,4096,8192)
-        block[:64]=ec+crc(ec);vid=bytearray(60);vid[:4]=b'UBI!';vid[4]=vid[5]=1;vid[7]=5 if vol==p.LAYOUT else 0;struct.pack_into('>II',vid,8,vol,lnum)
-        block[4096:4160]=vid+crc(vid);block[8192:8192+len(data)]=data;blocks.append(block)
-    return b''.join(blocks)
+from tests.fixtures import crc, ubi_image
 
 
 class FormatTests(unittest.TestCase):
     def test_valid_fixed_geometry_and_payload(self):
-        report=p.inspect(image())
+        report=p.inspect(ubi_image())
         self.assertEqual(report['rootfs_bytes_used'],96)
         self.assertEqual(report['volumes'],['rootfs','rootfs_data'])
 
     def test_crc_wrong_geometry_duplicate_and_oversize_refused(self):
-        original=image()
+        original=ubi_image()
         for offset in (12,4096+10,8192+8,3*p.PEB+8192+100):
             b=bytearray(original);b[offset]^=1
             with self.assertRaises(ValueError):p.inspect(bytes(b))
@@ -44,7 +25,7 @@ class FormatTests(unittest.TestCase):
         with self.assertRaises(ValueError):p.inspect(original[:-1])
 
     def test_semantic_mutations_with_recomputed_crcs_are_rejected(self):
-        original=image()
+        original=ubi_image()
         for kind in ('geometry','compat','extra-volume','overlay-geometry'):
             b=bytearray(original)
             if kind in ('geometry','compat'):
@@ -62,7 +43,7 @@ class FormatTests(unittest.TestCase):
             with self.subTest(kind=kind), self.assertRaises(ValueError):p.inspect(bytes(b))
 
     def test_whole_generated_payload_comparison_catches_other_overlay_blocks(self):
-        raw=image()
+        raw=ubi_image()
         root=raw[2*p.PEB+8192:3*p.PEB]
         overlay=b''.join(raw[i*p.PEB+8192:(i+1)*p.PEB] for i in range(3,16))
         p.inspect(raw,[root,overlay])

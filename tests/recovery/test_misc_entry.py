@@ -1,9 +1,9 @@
-"""misc_entry: per-unit A selection (#327). Run: python3 tools/recovery/test_misc_entry.py"""
-from pathlib import Path
+"""misc_entry: per-unit A selection (#327). Run: python -m unittest tests.recovery.test_misc_entry"""
 import unittest
 
 import misc_entry as m
 import slot_session as s
+from tests import TOOLS
 
 FIRST = s.MISC_BEFORE                                          # the first unit's stock B-selected record
 SECOND = bytes.fromhex('00414230ffffffff0e0001010f000101')    # the second unit's real record: both flags set
@@ -81,9 +81,9 @@ class PhraseTests(unittest.TestCase):
 class FrozenToolsTests(unittest.TestCase):
     def test_this_file_is_not_hashed_into_receipts(self):
         # Receipts bind to the hash of these files; adding misc_entry to it would invalidate every earlier receipt.
-        source = (Path(__file__).parent / 'slot_entry.py').read_text()
+        source = (TOOLS / 'recovery' / 'slot_entry.py').read_text()
         self.assertNotIn('misc_entry', source)
-        self.assertNotIn('misc_entry', (Path(__file__).parent / 'slot_session.py').read_text())
+        self.assertNotIn('misc_entry', (TOOLS / 'recovery' / 'slot_session.py').read_text())
 
 
 if __name__ == '__main__':
