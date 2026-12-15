@@ -1,0 +1,11 @@
+# Desktop build and Windows smoke-test dependencies.
+certifi
+colorama
+libusb ; sys_platform == 'win32'
+pycryptodome
+pycryptodomex
+pyinstaller
+pyserial
+pyusb
+pywinpty==3.1.2 ; sys_platform == 'win32'
+questionary

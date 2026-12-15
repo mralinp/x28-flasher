@@ -19,9 +19,10 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - id: v
         run: |
           python3 scripts/release.py selftest
@@ -42,9 +43,11 @@ jobs:
         shell: bash
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.14"
 
@@ -60,34 +63,39 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="$(gh release list -R mralinp/zlt-x28-openwrt --limit 30 --json tagName -q '[.[]|select(.tagName|test("^v[0-9]+[.][0-9]+[.][0-9]+$"))][0].tagName')"  # the newest firmware release: feed-N and kmods-* releases carry no assembly; 0.x are pre-releases, which a bare download skips
-          gh release download "$TAG" -R mralinp/zlt-x28-openwrt -p 'x28-assembly-*.tar.gz' -D ov
-          mkdir bundle && tar -xzf ov/x28-assembly-*.tar.gz -C bundle --strip-components=1
+          gh release download v1.4.0 -R mralinp/zlt-x28-openwrt -p x28-assembly-v1.4.0.tar.gz -D ov
+          python3 - <<'PY'
+          import hashlib
+
+          with open('ov/x28-assembly-v1.4.0.tar.gz', 'rb') as bundle:
+              sha256 = hashlib.file_digest(bundle, 'sha256').hexdigest()
+          if sha256 != '1f9d04080e1d21470a0cd53f9568ba1141a52bee15be836ab55a51c33fae2980':
+              raise SystemExit('firmware fixture hash mismatch')
+          PY
+          mkdir bundle && tar -xzf ov/x28-assembly-v1.4.0.tar.gz -C bundle --strip-components=1
           mv bundle/overlay overlay
 
-      - name: Windows terminal for GUI tests
-        if: runner.os == 'Windows'
-        run: python3 -m pip install pywinpty==3.1.2
+      - name: Install locked build dependencies
+        run: |
+          python3 -m venv bh/venv
+          ${{ matrix.py }} -m pip install --require-hashes --only-binary=:all: -r .github/requirements-build.txt
 
       - name: Unit tests
         run: |
           # Every file runs, then the job fails if any did: one run shows all failures (a platform's first failure hid the rest, #100).
           bad=
-          for t in tools/build/test_*.py tools/recovery/test_*.py tools/x28-flasher/test_*.py; do python3 "$t" || bad="$bad $t"; done
-          python3 tools/recovery/common.py || bad="$bad common.py"
+          for t in tools/build/test_*.py tools/recovery/test_*.py tools/x28-flasher/test_*.py; do ${{ matrix.py }} "$t" || bad="$bad $t"; done
+          ${{ matrix.py }} tools/recovery/common.py || bad="$bad common.py"
           for t in tools/x28-flasher/gui/test_*.cjs; do node "$t" || bad="$bad $t"; done
           [ -z "$bad" ] || { echo "::error::failed:$bad"; exit 1; }
 
-      - name: Pinned mtkclient and build venv
+      - name: Pinned mtkclient
         run: |
           COMMIT="$(python3 -c "import sys; sys.path.insert(0, 'tools/recovery'); import common; print(common.MTKCLIENT_COMMIT)")"
           mkdir -p bh/src
           git -C bh/src init -q
           git -C bh/src fetch -q --depth 1 https://github.com/bkerler/mtkclient.git "$COMMIT"
           git -C bh/src -c advice.detachedHead=false -c core.autocrlf=false checkout -q FETCH_HEAD  # LF on Windows too: the bundled library is hashed
-          python3 -m venv bh/venv
-          ${{ matrix.py }} -m pip install -q pycryptodome pycryptodomex pyserial pyusb colorama questionary certifi pyinstaller
-          if [ "$RUNNER_OS" = Windows ]; then ${{ matrix.py }} -m pip install -q libusb pywinpty==3.1.2; fi
 
       - name: Build
         run: ${{ matrix.py }} tools/x28-flasher/build_binary.py --home bh --out dist --version "${{ needs.version.outputs.version }}"
@@ -156,23 +164,39 @@ jobs:
           DESKTOP
           tar -C "$stage" -czf X28-Flasher-linux-x86_64.tar.gz .
 
+      - name: Install pinned Inno Setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download is-6_7_0 --repo jrsoftware/issrc --pattern innosetup-6.7.0.exe --dir $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup download failed' }
+          $installer = Join-Path $env:RUNNER_TEMP 'innosetup-6.7.0.exe'
+          if ((Get-FileHash -LiteralPath $installer).Hash -ne 'f45c7d68d1e660cf13877ec36738a5179ce72a33414f9959d35e99b68c52a697') {
+              throw 'Inno Setup installer hash mismatch'
+          }
+          $inno = Join-Path $env:RUNNER_TEMP 'inno'
+          $setup = Start-Process $installer -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER /DIR=`"$inno`"" -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "Inno Setup install exited $($setup.ExitCode)" }
+
       - name: Installer (Windows setup)
         if: runner.os == 'Windows'
         run: |
           python3 tools/x28-flasher/build_windows.py
-          choco install innosetup -y --no-progress
-          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "//DSrc=$(cygpath -w "$PWD/dist/x28-flasher")" "//DOut=$(cygpath -w "$PWD")" "//DVersion=${{ needs.version.outputs.version }}" tools/x28-flasher/installers/windows.iss
+          "$(cygpath -u "$RUNNER_TEMP")/inno/ISCC.exe" "//DSrc=$(cygpath -w "$PWD/dist/x28-flasher")" "//DOut=$(cygpath -w "$PWD")" "//DVersion=${{ needs.version.outputs.version }}" tools/x28-flasher/installers/windows.iss
 
       - name: Smoke test the installed Windows native app
         if: runner.os == 'Windows'
-        run: python3 tools/x28-flasher/smoke_windows.py X28-Flasher-windows-x64-setup.exe
+        run: ${{ matrix.py }} tools/x28-flasher/smoke_windows.py X28-Flasher-windows-x64-setup.exe
 
       - name: Checksums
         run: |
           for f in X28-Flasher-*; do if command -v sha256sum >/dev/null; then sha256sum "$f"; else shasum -a 256 "$f"; fi; done | tee "SHA256SUMS-${{ matrix.name }}.txt"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
+          if-no-files-found: error
           name: x28-flasher-${{ matrix.name }}
           path: |
             X28-Flasher-*
@@ -182,15 +206,17 @@ jobs:
     needs: [version, build]
     runs-on: ubuntu-latest
     container:
-      image: archlinux:base-devel
+      image: archlinux:base-devel@sha256:77c25013573c376b92eb96021aa0e2920d7430c0cb81c44dcfe98838d4b05b4a
     defaults:
       run:
         shell: bash
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: x28-flasher-linux-x86_64
           path: ${{ runner.temp }}/linux-artifact
@@ -232,38 +258,61 @@ jobs:
           install -m 644 "$work/PKGBUILD" PKGBUILD
           sha256sum X28-Flasher-archlinux-x86_64.pkg.tar.zst PKGBUILD > SHA256SUMS-archlinux-x86_64.txt
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
+          if-no-files-found: error
           name: x28-flasher-archlinux-x86_64
           path: |
             X28-Flasher-archlinux-x86_64.pkg.tar.zst
             PKGBUILD
             SHA256SUMS-archlinux-x86_64.txt
 
+  fuzz-ubi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.14"
+      - run: |
+          python -m pip install --require-hashes --only-binary=:all: -r .github/requirements-fuzz.txt
+          python tools/build/fuzz_stock_access.py -max_total_time=30 -max_len=57 -artifact_prefix="$RUNNER_TEMP/"
+
   release:  # a merge to main is a release: tag the version the installers were built with and attach them (0.x are pre-releases)
-    # Publish only after every platform passes; never silently omit an installer.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.version.result == 'success' && needs.build.result == 'success' && needs.arch-package.result == 'success'
-    needs: [version, build, arch-package]
+    # Publish only after every check and platform build passes; never silently omit an installer.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [version, build, arch-package, fuzz-ubi]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: x28-flasher-*
           path: assets
           merge-multiple: true
+      - name: Require complete release assets
+        run: |
+          ls assets/X28-Flasher-linux-x86_64.deb assets/X28-Flasher-linux-x86_64.tar.gz assets/X28-Flasher-archlinux-x86_64.pkg.tar.zst assets/PKGBUILD assets/X28-Flasher-macos-arm64.dmg assets/X28-Flasher-windows-x64-setup.exe
+          cd assets
+          sha256sum --check SHA256SUMS-*.txt
+      - name: Attest release assets
+        id: attest
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: assets/*
       - name: Tag and release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: |
-          ls assets/X28-Flasher-linux-x86_64.deb assets/X28-Flasher-linux-x86_64.tar.gz assets/X28-Flasher-archlinux-x86_64.pkg.tar.zst assets/PKGBUILD assets/X28-Flasher-macos-arm64.dmg assets/X28-Flasher-windows-x64-setup.exe
-          PRE=""
-          case "$VERSION" in 0.*) PRE="--prerelease" ;; esac
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "v$VERSION" -m "Release v$VERSION" "$GITHUB_SHA"
-          git push origin "v$VERSION"
-          gh release create "v$VERSION" assets/* --title "v$VERSION" --generate-notes --verify-tag $PRE
+          cp "$BUNDLE" assets/x28-flasher.intoto.jsonl
+          PRE=()
+          case "$VERSION" in 0.*) PRE=(--prerelease) ;; esac
+          gh release create "v$VERSION" assets/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes "${PRE[@]}"

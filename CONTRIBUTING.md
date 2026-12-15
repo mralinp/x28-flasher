@@ -175,8 +175,28 @@ Build output (`dist/`, `build-x28-flasher/`, `bh/`) and private data are git-ign
 
 ## Releases and licensing
 
-After a merge to `main`, CI derives the next version from Conventional Commits, tests all three platforms, and publishes only when every build passes
-and all three installers are present. Versions below 1.0 are marked as GitHub pre-releases. See [`scripts/release.py`](scripts/release.py).
+After a merge to `main`, CI derives the next version from Conventional Commits, tests the desktop packages and UBI parser, and publishes only after all CI jobs in the release workflow pass. Versions below 1.0 are GitHub pre-releases. See [`scripts/release.py`](scripts/release.py).
+
+New releases include GitHub build provenance for the uploaded assets. To verify an installer against the publishing workflow, run:
+
+```sh
+gh attestation verify X28-Flasher-linux-x86_64.deb --repo mralinp/x28-flasher --signer-workflow mralinp/x28-flasher/.github/workflows/ci.yml
+```
+
+For offline verification, download `x28-flasher.intoto.jsonl` with the installer and use `--bundle` (an offline verifier also needs its trusted root). Provenance identifies the build and the asset digest; it does not replace OS-level code signing or hardware testing.
+
+### Supply-chain maintenance
+
+GitHub Actions and container bases use immutable references. For Python dependency changes, update the relevant `.in` file and regenerate its hash-locked file:
+
+```sh
+uv pip compile --universal --python-version 3.14 --generate-hashes --only-binary :all: .github/requirements-build.in -o .github/requirements-build.txt
+uv pip compile --universal --python-version 3.12 --generate-hashes --only-binary :all: tools/firmware/requirements.in -o tools/firmware/requirements.txt
+```
+
+Test dependency updates on all supported runners. Update the CI firmware fixture tag, filename, and SHA-256 together. System packages still use the runner or distribution's signed repositories for security updates.
+
+The [public Scorecard report](https://securityscorecards.dev/viewer/?uri=github.com/mralinp/x28-flasher) reflects the default branch and recent history, not just this commit. Repository administrators should require reviewed PRs, dismiss stale approvals, require approval of the latest push, require passing CI and security checks, and keep force-push and deletion disabled on `main` and any release branches. Configure Code Owners only when there are independent reviewers available to approve changes. These settings are not applied by CI. The OpenSSF Best Practices badge requires a separate project application; new-project age, contributor diversity, and historical check coverage cannot be fixed by changing workflow files.
 
 Follow [LICENSE](LICENSE) and retain third-party notices. The vendor download agent is a bundled third-party binary; do not assume the project's
 license grants new rights to redistribute that component or firmware dumps.
