@@ -61,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate {
         let exe = Bundle.main.resourceURL!.appendingPathComponent("backend/x28-flasher")
         let p = Process()
         p.executableURL = exe
-        p.environment = ProcessInfo.processInfo.environment.merging(["X28_NO_BROWSER": "1"]) { $1 }
+        p.environment = ProcessInfo.processInfo.environment.merging(["X28_NO_BROWSER": "1", "X28_STARTUP_FILE_ONLY": "1"]) { $1 }
         let log = home.appendingPathComponent("Library/Logs/x28-flasher.log")
         FileManager.default.createFile(atPath: log.path, contents: nil)
         if let h = try? FileHandle(forWritingTo: log) { p.standardOutput = h; p.standardError = h }

@@ -1,9 +1,12 @@
 """usb_backup: resume, double-read check, and a result the guarded tools can load (#284)."""
 import hashlib
 import json
+import tarfile
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import common
 import usb_backup
@@ -39,6 +42,13 @@ class BackupTests(unittest.TestCase):
         want = (self.out / "ARCHIVE.sha256").read_text().split()[0]
         self.assertEqual(want, hashlib.sha256(archive.read_bytes()).hexdigest())
         self.assertFalse((self.out / usb_backup.PARTIAL).exists())
+        link = types.SimpleNamespace(connect=Mock())
+        with patch.dict(usb_backup.sys.modules, read_by_name=link), \
+             patch.object(usb_backup.sys, 'argv', ['usb_backup.py', '--out', str(self.out), '--loader', 'DA.bin']):
+            with self.assertRaisesRegex(SystemExit, 'sealed backup'):
+                usb_backup.main()
+        link.connect.assert_not_called()
+        self.assertEqual(want, hashlib.sha256(archive.read_bytes()).hexdigest())
 
     def test_disagreeing_reads_keep_nothing_for_that_partition(self):
         with self.assertRaisesRegex(RuntimeError, "disagree"):
@@ -96,6 +106,129 @@ class BackupTests(unittest.TestCase):
             return True
         self.assertFalse(usb_backup.read_chunked(failing, part, out, chunk=4, say=lambda m, **k: said.append(m)))
         self.assertIn("piece at +0x0", said[0])
+
+    def test_user_data_best_effort_last_partition_seals_without_restart(self):
+        mtd = (
+            'dev:    size   erasesize  name\n'
+            'mtd0: 00000040 00040000 "alpha"\n'
+            'mtd1: 00000040 00040000 "user_data"\n'
+        )
+        parts = common.parse_mtd(mtd)
+
+        def read(p, path):
+            if p["name"] == "user_data":
+                Path(path).write_bytes(b"u" * 0x30)  # trailing tail unreadable
+                return False
+            Path(path).write_bytes((p["name"].encode() * 64)[:p["size"]])
+            return True
+
+        with self.assertRaisesRegex(RuntimeError, '--allow-incomplete'):
+            usb_backup.write_backup(self.out, parts, read, say=lambda *_: None)
+        self.assertFalse((self.out / 'SHA256SUMS').exists())
+        self.assertFalse((self.out / usb_backup.DEGRADED).exists())
+        sums = usb_backup.write_backup(self.out, parts, read, say=lambda *_: None, allow_incomplete=True)
+        self.assertEqual(len(sums), 2)
+        self.assertEqual(
+            (self.out / "images" / common.image_name(parts[1])).read_bytes(),
+            b"u" * 0x30 + b"\xff" * 0x10,
+        )
+        # If sealing was interrupted, a resume must not reuse padded data without the same opt-in.
+        calls = []
+        with self.assertRaisesRegex(RuntimeError, 'already has unread ranges'):
+            usb_backup.write_backup(self.out, parts, fake_read(calls), say=lambda *_: None)
+        self.assertEqual(usb_backup.write_backup(self.out, parts, fake_read(calls), say=lambda *_: None, allow_incomplete=True), sums)
+        self.assertEqual(calls, [])
+
+        archive = usb_backup.seal(self.out, sums, mtd)
+        table = common.backup_table(self.out)
+        self.assertEqual([p["name"] for p in table], ["alpha", "user_data"])
+        self.assertEqual(common.sha256_file(table[1]["image"]), table[1]["sha256"])
+        with tarfile.open(archive) as tar:
+            notes = tar.extractfile(usb_backup.NOTES).read().decode()
+            ranges = json.load(tar.extractfile(usb_backup.DEGRADED))
+        self.assertIn("user_data: bytes 0x30..0x40 not read", notes)
+        self.assertIn("not verified as erased", notes)
+        self.assertEqual(ranges, {'user_data': {'read': 0x30, 'size': 0x40}})
+
+    def test_last_optional_fault_seals_and_releases_the_held_agent(self):
+        layout = self.out / 'layout.txt'
+        layout.write_text('dev:    size   erasesize  name\nmtd0: 00000040 00040000 "user_data"\n')
+        out = self.out / 'backup'
+        mtk = Mock()
+        link = types.SimpleNamespace(LIVE=mtk, connect=Mock(return_value=mtk), release=Mock(), problems=Mock())
+
+        def short_read(readflash, part, path, **kw):
+            path.write_bytes(b'u' * 0x20)
+            return False
+
+        with patch.dict(usb_backup.sys.modules, read_by_name=link), patch.object(usb_backup, 'LAYOUT', layout), \
+             patch.object(usb_backup.os, 'chdir'), patch.object(usb_backup, 'read_chunked', side_effect=short_read), \
+             patch.object(usb_backup.sys, 'argv', ['usb_backup.py', '--out', str(out), '--loader', 'DA.bin', '--allow-incomplete']):
+            usb_backup.main()
+        link.release.assert_called_once_with()
+        self.assertTrue((out / 'ARCHIVE.sha256').is_file())
+
+    def test_best_effort_zero_bytes_read_raises(self):
+        parts = common.parse_mtd('dev:    size   erasesize  name\nmtd0: 00000040 00040000 "user_data"\n')
+
+        def read_zero(p, path):
+            Path(path).write_bytes(b"")
+            return False
+
+        with self.assertRaisesRegex(RuntimeError, "short"):
+            usb_backup.write_backup(self.out, parts, read_zero, say=lambda *_: None, allow_incomplete=True)
+        self.assertFalse((self.out / usb_backup.DEGRADED).exists())
+
+    def test_incomplete_mode_cannot_pad_critical_or_unknown_partitions(self):
+        def read_short(p, path):
+            Path(path).write_bytes(b"n" * 0x10)
+            return False
+
+        for name in ('preloader', 'boot_a', 'rootfs_a', 'nvram', 'productinfo', 'mystery'):
+            with self.subTest(name=name), self.assertRaisesRegex(RuntimeError, 'short'):
+                parts = common.parse_mtd(f'dev:    size   erasesize  name\nmtd0: 00000040 00040000 "{name}"\n')
+                usb_backup.write_backup(self.out, parts, read_short, say=lambda *_: None, allow_incomplete=True)
+        self.assertFalse((self.out / usb_backup.PARTIAL).exists())
+
+    def test_a_short_second_read_does_not_seal_a_full_first_read(self):
+        parts = common.parse_mtd('dev:    size   erasesize  name\nmtd0: 00000040 00040000 "user_data"\n')
+
+        def read(p, path):
+            path.write_bytes(b'u' * (0x20 if path.suffix == '.verify' else 0x40))
+            return path.suffix != '.verify'
+
+        with self.assertRaisesRegex(RuntimeError, 'short'):
+            usb_backup.write_backup(self.out, parts, read, say=lambda *_: None, allow_incomplete=True)
+        self.assertFalse((self.out / usb_backup.PARTIAL).exists())
+        self.assertFalse((self.out / usb_backup.DEGRADED).exists())
+        self.assertEqual(list(self.out.glob('*.verify')), [])
+
+    def test_degraded_last_partition_note_mentions_all_degraded_partitions(self):
+        mtd = (
+            'dev:    size   erasesize  name\n'
+            'mtd0: 00000040 00040000 "user_data"\n'
+            'mtd1: 00000040 00040000 "nvram"\n'
+            'mtd2: 00000040 00040000 "expdb"\n'
+        )
+        parts = common.parse_mtd(mtd)
+
+        def read(p, path):
+            if p["name"] == "expdb":
+                Path(path).write_bytes(b"e" * 0x10)
+                return False
+            if p["name"] == "user_data":
+                Path(path).write_bytes(b"u" * 0x20)
+                return False
+            Path(path).write_bytes((p["name"].encode() * 64)[:p["size"]])
+            return True
+
+        with self.assertRaises(usb_backup.NeedsRestart):
+            usb_backup.write_backup(self.out, parts, read, say=lambda *_: None, allow_incomplete=True)
+        sums = usb_backup.write_backup(self.out, parts, read, say=lambda *_: None, allow_incomplete=True)
+        usb_backup.seal(self.out, sums, mtd)
+        notes = (self.out / "BACKUP-NOTES.txt").read_text()
+        self.assertIn("expdb: bytes 0x10..0x40 not read", notes)
+        self.assertIn("user_data: bytes 0x20..0x40 not read", notes)
 
     def test_bundled_layout_is_the_pinned_x28_layout(self):
         import restore_entry

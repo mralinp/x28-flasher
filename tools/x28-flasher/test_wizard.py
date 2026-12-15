@@ -89,6 +89,7 @@ class BackupTests(unittest.TestCase):
         ui = types.SimpleNamespace(text=lambda msg, default="": str(default), confirm=lambda msg, default=True: True)
         wizard.backup(fl, ui, cfg)
         self.assertEqual(ran[0][1], str(old))
+        self.assertIn('--allow-incomplete', ran[0])
 
 
 class PlainPromptTests(unittest.TestCase):

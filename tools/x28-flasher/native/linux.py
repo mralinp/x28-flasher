@@ -54,10 +54,12 @@ class Window:
 
     def output(self):
         for line in self.backend.stdout:
-            self.log.write(line)
             for prefix in ('x28-flasher is open at ', 'x28-flasher is already running at '):
                 if line.startswith(prefix):
                     GLib.idle_add(self.load, line[len(prefix):].strip(), 'already running' in prefix)
+                    break  # The startup URL contains the login token.
+            else:
+                self.log.write(line)
 
     def load(self, url, reused):
         if self.closing:

@@ -195,8 +195,9 @@ def backup(fl, ui, cfg):
             default = unfinished[0].parent
     out = ui.text("Save the backup in", str(default))
     twice = ui.confirm("Read every partition twice to verify it? (about twice as long, recommended)", True)
+    allow_incomplete = ui.confirm("Allow an incomplete backup of optional partitions? Unread user data will not be recoverable from this backup.", False)
     print("  " + paint("Read-only. Nothing is written to the router.", "dim"))
-    argv = ["--out", out, "--loader", loader] + ([] if twice else ["--no-verify"])
+    argv = ["--out", out, "--loader", loader] + ([] if twice else ["--no-verify"]) + (["--allow-incomplete"] if allow_incomplete else [])
     fl.power_off_countdown()
     code = fl.run_tool("usb_backup.py", argv)
     if code == 3:

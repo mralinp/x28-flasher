@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -63,7 +64,10 @@ class Job:
                     line, self.tail = self.tail, ""
                     self.lines.append(line)
                     if self.on_line:
-                        self.on_line(line)
+                        try:
+                            self.on_line(line)
+                        except Exception:  # A bad status line must not hide later output or the completion marker.
+                            traceback.print_exc()
                 elif ch == "\r":
                     self.tail = ""
                 else:
@@ -153,6 +157,7 @@ class SessionLink(Job):
 
     def __init__(self, argv, env, sock, app):
         self.sock, self.app, self.active, self.connected, self._marker = sock, app, None, False, None
+        self.closing = False
         self._prefix, self.session_key = "", env.get("X28_SESSION_KEY", "")
         super().__init__("session", argv, env)
         threading.Thread(target=self._reap, daemon=True).start()
@@ -185,13 +190,20 @@ class SessionLink(Job):
         self.relay(out)
 
     def _handle(self, text):
+        if text == "X28SESSION disconnected":
+            self.connected, self.closing = False, True
+            return
         if text == "X28SESSION connected":
             self.connected = True
-        elif text.startswith("X28DONE "):
-            _, ident, code = text.split()
-            if self.active and self.active.id == ident:
+        elif self.active:
+            parts = text.split(None, 2)
+            if parts[:2] == ["X28DONE", self.active.id]:
                 job, self.active = self.active, None
-                job.finish(int(code))
+                try:
+                    code = int(parts[2])
+                except (IndexError, ValueError):
+                    code = 1  # Older hosts can put an error message in place of the exit code.
+                job.finish(code)
 
     def _reap(self):
         with self.cond:
@@ -308,7 +320,8 @@ def build_command(fl, action, params, loader):
         if not out:
             raise ValueError("choose a folder for the backup")
         return script_cmd(fl, fl.RECOVERY / "usb_backup.py", ["--out", out, "--loader", loader] + ([] if params.get("twice", True) else ["--no-verify"])
-                          + (["--chunk-mib", str(int(params["chunk"]))] if params.get("chunk") else []))
+                          + (["--chunk-mib", str(int(params["chunk"]))] if params.get("chunk") else [])
+                          + (["--allow-incomplete"] if params.get("allow_incomplete") is True else []))
     if action == "build":
         import wizard
         if params.get("source") != "release" and (problem := wizard.backup_problem(str(params.get("backup") or ""))):
@@ -400,9 +413,11 @@ class App:
                 if not Path(loader).is_file():
                     raise ValueError(f"download agent not found: {loader}")
                 self.config().set("loader", loader)
+            if action == "backup" and (out := str(params.get("out") or "").strip()):
+                params = {**params, "out": str(Path(out).expanduser().resolve())}  # The USB session has a different working directory.
             argv = build_command(self.fl, action, params, loader)
             if action == "backup":
-                self.config().set("backup", str(params["out"]).strip())  # Build looks for finished backups here, and beside the usual places
+                self.config().set("backup", params["out"])
             env = {"X28_RECOVERY": str(self.fl.RECOVERY)}
             if action == "flash":
                 env["X28_FLASH"] = json.dumps({**{k: str(params.get(k) or "") or None for k in ("mode", "candidate", "backup", "copy", "prior", "slot", "backup_rootfs")},
@@ -418,7 +433,7 @@ class App:
                     except ValueError:
                         pass
             if action in SESSION_ACTIONS:  # one process holds the modem connection: only the first action needs a power cycle
-                link = self.session if self.session and self.session.code is None else self.new_session(loader)
+                link = self.session if self.session and not self.session.closing and self.session.code is None else self.new_session(loader)
                 job = RunJob(action, link, on_line)
                 link.active = job
                 self.jobs[job.id] = self.current = job
@@ -488,10 +503,15 @@ class App:
         in_venv = fl.FROZEN or os.path.realpath(sys.prefix) == os.path.realpath(MTK_HOME / "venv")
         setup = {"mtkclient": fl.FROZEN or fl.VENV_PY.exists(), "restart": not in_venv and fl.VENV_PY.exists(), "libusb": fl.FROZEN or have_libusb(), "usbdk": have_usbdk(),
                  "python": bool(fl.FROZEN or find_python()), "brew": bool(find_brew()), "mac": sys.platform == "darwin"}
+        saved_backup = self.config().get("backup")
+        resume = bool(saved_backup and (Path(saved_backup) / "SHA256SUMS.partial").is_file()
+                      and not (Path(saved_backup) / "ARCHIVE.sha256").is_file())
         return {"version": app_version(), "frozen": fl.FROZEN, "setup": setup, "ports": ports, "loader": {"path": loader, "ok": Path(loader).is_file()},
-                "backup_out": str(fl.default_backup_dir()), "backup_dir": self.config().get("backup") or str(DEFAULT_BACKUP),
+                "backup_out": saved_backup if resume else str(fl.default_backup_dir()), "backup_resume": resume,
+                "backup_dir": saved_backup or str(DEFAULT_BACKUP),
                 "images": images, "info": self.info, "build": self.build_inputs(), "uart": self.uart_status(),
-                "session": {"state": "connected" if self.session.connected else "connecting"} if self.session and self.session.code is None else None,
+                "session": {"state": "connected" if self.session.connected else "connecting"}
+                if self.session and not self.session.closing and self.session.code is None else None,
                 "job": {"id": job.id, "kind": job.kind, "running": job.code is None} if job else None}
 
 
@@ -671,10 +691,12 @@ def serve(fl, open_browser=True, port=0):
     # An app opened from Finder has a bare PATH: Docker (Build) lives in one of these.
     os.environ["PATH"] = os.pathsep.join([os.environ.get("PATH", ""), "/usr/local/bin", "/opt/homebrew/bin", "/Applications/Docker.app/Contents/Resources/bin"])
     open_browser = open_browser and not os.environ.get("X28_NO_BROWSER")  # the native window shows the page itself
+    file_only = os.environ.get("X28_STARTUP_FILE_ONLY")  # macOS reads RUN_FILE; its stdout goes to the log.
     restarted = "X28_PORT" in os.environ  # started again by /api/restart: same address, and the open page reconnects by itself
     if not restarted and (other := running_server()):  # opened the app twice: just show the page that is already up
         url = f"http://127.0.0.1:{other['port']}/?t={other['token']}"
-        print(f"x28-flasher is already running at {url}", flush=True)
+        if not file_only:
+            print(f"x28-flasher is already running at {url}", flush=True)
         if open_browser:
             webbrowser.open(url)
         return 0
@@ -694,7 +716,8 @@ def serve(fl, open_browser=True, port=0):
     RUN_FILE.parent.mkdir(mode=0o700, exist_ok=True)
     RUN_FILE.write_text(json.dumps({"pid": os.getpid(), "port": app.port, "token": app.token}))
     RUN_FILE.chmod(0o600)
-    print(f"x28-flasher is open at {url}\nPress Ctrl-C here to quit.", flush=True)
+    if not file_only:
+        print(f"x28-flasher is open at {url}\nPress Ctrl-C here to quit.", flush=True)
     if open_browser and not restarted:
         webbrowser.open(url)
     def terminated(*_):  # the native window closing: let go of the modem as well

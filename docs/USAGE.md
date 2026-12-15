@@ -46,7 +46,11 @@ When finished, click **Disconnect**, then power-cycle the modem to boot normally
 
 Choose a writable output folder, such as a new folder under Documents, and let the job finish. Do not use a protected application-install folder.
 The app reads partitions twice and checks their hashes.
-A stopped backup can be resumed; an incomplete folder is not a finished recovery backup.
+A stopped backup can be resumed by selecting the same folder. A partial run without the final archive checksum is not a finished backup.
+
+If a read repeatedly fails, **Allow an incomplete backup of optional partitions** (`--allow-incomplete` for `usb_backup.py`) can keep a readable prefix of `user_data`. The existing crash-log exception (`expdb`) still works without the option. Boot, firmware, device configuration, identity, calibration and unknown partitions must read in full. An empty read still fails. If another partition remains after a tolerated fault, power-cycle and resume with the same folder and option.
+
+A sealed degraded archive includes `DEGRADED.json` and `BACKUP-NOTES.txt`. The marked ranges contain `0xFF` placeholders, not bytes verified as erased. The archive checksum verifies the file, not the missing NAND contents. A degraded archive cannot recover the unread data.
 
 Copy the finished backup to another disk. It contains device-specific data, so **do not share it publicly or use another unit's backup**.
 
@@ -142,7 +146,7 @@ Consult the firmware project's hardware/recovery documentation before wiring an 
 | Device not found | Use a data cable, a working USB port and stable power; repeat the app's power-off / 10-second wait / power-on sequence. On Windows, the installer adds the UsbDk driver (one admin prompt); if it was declined, install `UsbDk_1.0.22_x64.msi` from github.com/daynix/UsbDk/releases, then power-cycle the modem (it is visible for only a few seconds); on Linux, check USB access permissions. |
 | No firmware listed | Refresh versions, optionally include betas, and check whether that release includes a signed image. |
 | Build / Root access fails | Install and start Docker. For Root access, also check `ssh-keygen` is available. |
-| Boot order cannot connect | The modem must be booted normally and reachable by root SSH; verify its address, SSH key or password and the host's OpenSSH client. |
+| Boot order cannot connect | The modem must be booted normally and reachable by root SSH. Use an isolated local connection: OpenSSH remembers the first host key in your normal `known_hosts` file and refuses a changed key. If the key changes after a reflash or router replacement, verify the new fingerprint on the router before updating the saved entry. |
 | A write stopped | Keep the run folder and logs. Do not blindly retry, change boot order or reboot. Check the firmware [recovery guide](https://github.com/mralinp/zlt-x28-openwrt/blob/main/docs/RECOVERY.md) and report the exact error with identifiers/secrets redacted. |
 
 Keep backups in the output folder you selected. New packaged backups default to **`~/x28-flasher/backups/`**;
@@ -153,7 +157,7 @@ USB run records and UART logs use **`~/x28-flasher/usb-probe/`**. Windows uses y
 - **macOS:** `~/Library/Logs/x28-flasher.log`
 
 When [reporting a problem](https://github.com/mralinp/x28-flasher/issues), include the app version, OS, action, slot if relevant and error text.
-Redact IMEI, MEID, serial numbers, MAC addresses, passwords and keys. Never attach a full firmware backup publicly.
+Redact IMEI, MEID, serial numbers, MAC addresses, passwords and keys. Logs from older app versions may also contain a private startup URL (`/?t=…`); redact it before sharing. Never attach a full firmware backup publicly.
 
 ## Terminal use
 

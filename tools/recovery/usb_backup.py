@@ -6,7 +6,7 @@ OUT/images/*, OUT/mtd.txt, OUT/SHA256SUMS, OUT/complete-captured-partitions.tar 
 unpowered when this starts; plug it in when mtkclient is waiting. Nothing is written to the router. Re-run with the same
 --out to resume after an interruption.
 
-    python3 tools/recovery/usb_backup.py --out DIR --loader DA_BR.bin [--no-verify]
+    python3 tools/recovery/usb_backup.py --out DIR --loader DA_BR.bin [--no-verify] [--allow-incomplete]
 """
 import argparse
 import json
@@ -21,7 +21,10 @@ from common import fmt_eta, image_name, parse_mtd, sha256_file
 LAYOUT = Path(__file__).with_name("x28-mtd.txt")
 PARTIAL = "SHA256SUMS.partial"
 DEGRADED = "DEGRADED.json"
-BEST_EFFORT = {"expdb"}  # crash logs the running system rewrites; the download agent stops reading this one at 18 MiB (#284)
+NOTES = "BACKUP-NOTES.txt"
+BEST_EFFORT = frozenset({"expdb"})  # Crash logs; see #284.
+# Add only partitions verified not to hold firmware, settings needed to boot, or device identity/calibration.
+OPTIONAL_PARTITIONS = BEST_EFFORT | {"user_data"}  # User storage may contain data the owner wants to keep.
 CHUNK = 4 << 20  # one 20 MiB READ-FLASH came back at 18 MiB on this DA, twice; small reads also show which piece fails
 
 
@@ -52,26 +55,31 @@ class NeedsRestart(Exception):
 
 def read_whole(read, p, path, best_effort):
     """Read a partition into path. Returns the bytes really read: the full size, or for a best-effort partition the whole pieces
-    before the fault with the rest filled with 0xFF. Anything else short raises."""
+    before the fault with the rest filled with 0xFF. Zero bytes or non-best-effort short reads raise."""
     if read(p, path) and path.stat().st_size == p["size"]:
         return p["size"]
     good = path.stat().st_size if path.exists() else 0
-    if p["name"] not in best_effort or good >= p["size"]:
-        raise RuntimeError(f"read of {p['name']} failed or came back short; run again with the same --out to resume")
+    if p["name"] not in best_effort or not 0 < good < p["size"]:
+        hint = (" If the failure repeats and you accept losing the unread data, enable incomplete backup (--allow-incomplete)."
+                if best_effort and p["name"] in OPTIONAL_PARTITIONS and p["name"] not in best_effort and 0 < good < p["size"] else "")
+        raise RuntimeError(f"read of {p['name']} failed or came back short; power-cycle and run again with the same --out to resume.{hint}")
+    remaining = p["size"] - good
+    padding = b"\xff" * min(CHUNK, remaining)
     with open(path, "ab") as f:
-        f.write(b"\xff" * (p["size"] - good))
+        for start in range(0, remaining, len(padding)):
+            f.write(padding[:remaining - start])
     return good
 
 
-def note_degraded(out, p, good):
-    path = out / DEGRADED
-    data = json.loads(path.read_text()) if path.exists() else {}
-    data[p["name"]] = {"read": good, "size": p["size"]}
-    path.write_text(json.dumps(data, indent=1))
-
-
-def write_backup(out, parts, read, verify=True, say=print, best_effort=BEST_EFFORT):
+def write_backup(out, parts, read, verify=True, say=print, *, allow_incomplete=False):
     """read(part, path) -> bool fills path with the partition's bytes. Returns the list of (sha256, relative path)."""
+    best_effort = OPTIONAL_PARTITIONS if allow_incomplete else BEST_EFFORT
+    degraded_path = out / DEGRADED
+    degraded = json.loads(degraded_path.read_text()) if degraded_path.exists() else {}
+    if unknown := degraded.keys() - OPTIONAL_PARTITIONS:
+        raise RuntimeError(f"cannot resume: non-optional partitions were incomplete: {', '.join(sorted(unknown))}")
+    if degraded.keys() - best_effort:
+        raise RuntimeError("this folder already has unread ranges; use --allow-incomplete to resume, or choose a new folder")
     images = out / "images"
     images.mkdir(parents=True, exist_ok=True)
     partial = out / PARTIAL
@@ -89,23 +97,30 @@ def write_backup(out, parts, read, verify=True, say=print, best_effort=BEST_EFFO
         say(f"[{i}/{len(parts)}] reading {p['name']} ({p['size'] / 2**20:.1f} MiB)")
         good = read_whole(read, p, path, best_effort)
         digest = sha256_file(path)
-        if good < p["size"]:
-            # The download agent stops answering after a fault, so this partition cannot be read twice and the session cannot go on.
-            note_degraded(out, p, good)
-            with partial.open("a") as f:
-                f.write(f"{digest}  {rel}\n")
-            raise NeedsRestart(f"{p['name']}: only the first {good >> 20} of {p['size'] >> 20} MiB could be read (the rest is filled with 0xFF "
-                               "and noted). Power-cycle the router and run Backup again with the same folder to continue.")
-        if verify:
+        incomplete = good < p["size"]
+        if verify and not incomplete:
             again = out / (name + ".verify")
-            if read_whole(read, p, again, best_effort) != good or sha256_file(again) != digest:
+            try:
+                read_whole(read, p, again, ())  # A full first read still requires a full second read.
+                if sha256_file(again) != digest:
+                    raise RuntimeError(f"two reads of {p['name']} disagree; nothing was kept for it")
+            finally:
                 again.unlink(missing_ok=True)
-                raise RuntimeError(f"two reads of {p['name']} disagree; nothing was kept for it")
-            again.unlink()
+        if incomplete:
+            degraded[p["name"]] = {"read": good, "size": p["size"]}
+            degraded_path.write_text(json.dumps(degraded, indent=1))
+        elif p["name"] in degraded:
+            del degraded[p["name"]]
+            degraded_path.write_text(json.dumps(degraded, indent=1))
         with partial.open("a") as f:
             f.write(f"{digest}  {rel}\n")
         sums.append((digest, rel))
         finished += p["size"]
+        if incomplete:
+            say(f"  {p['name']}: bytes {good:#x}..{p['size']:#x} unread, filled with 0xFF")
+            if i < len(parts):  # The download agent stops answering after a fault.
+                raise NeedsRestart("Power-cycle the router and run Backup again with the same folder and options to continue.")
+            continue
         rate = finished / max(time.monotonic() - started, 1e-9)
         say(f"  ok  {digest[:12]}   overall {finished / total:6.1%}  ETA {fmt_eta((total - finished) / rate)}")
     return sums
@@ -115,18 +130,20 @@ def seal(out, sums, layout_text):
     """Write the files the guarded tools expect and the archive used as the second copy."""
     (out / "mtd.txt").write_text(layout_text)
     (out / "SHA256SUMS").write_text("".join(f"{d}  {r}\n" for d, r in sums))
+    degraded = json.loads((out / DEGRADED).read_text()) if (out / DEGRADED).exists() else {}
+    files = [*(rel for _, rel in sums), "mtd.txt", "SHA256SUMS"]
+    if degraded:
+        (out / NOTES).write_text("Degraded backup: the following byte ranges were not read.\n"
+                                 "They are filled with 0xFF as placeholders, not verified as erased.\n" + "".join(
+            f"{n}: bytes {d['read']:#x}..{d['size']:#x} not read (read {d['read'] >> 20} of {d['size'] >> 20} MiB)\n" for n, d in degraded.items()))
+        files.extend((DEGRADED, NOTES))
+    else:
+        (out / NOTES).unlink(missing_ok=True)
     archive = out / "complete-captured-partitions.tar"
     with tarfile.open(archive, "w") as tar:
-        for _, rel in sums:
+        for rel in files:
             tar.add(out / rel, arcname=rel)
-        tar.add(out / "mtd.txt", arcname="mtd.txt")
-        tar.add(out / "SHA256SUMS", arcname="SHA256SUMS")
     (out / "ARCHIVE.sha256").write_text(f"{sha256_file(archive)}  {archive.name}\n")
-    degraded = json.loads((out / DEGRADED).read_text()) if (out / DEGRADED).exists() else {}
-    if degraded:
-        (out / "BACKUP-NOTES.txt").write_text("This backup is complete except for best-effort partitions the download agent could not read in full.\n"
-                                             "The unread part of each is filled with 0xFF.\n" + "".join(
-            f"{n}: bytes {d['read']:#x}..{d['size']:#x} not read (read {d['read'] >> 20} of {d['size'] >> 20} MiB)\n" for n, d in degraded.items()))
     (out / PARTIAL).unlink(missing_ok=True)
     return archive
 
@@ -138,7 +155,14 @@ def main():
     ap.add_argument("--chunk-mib", type=int, default=CHUNK >> 20, help="size of one READ-FLASH piece (the DA stops at 18 MiB, so keep it small)")
     ap.add_argument("--only", help="comma-separated partition names: a snapshot of just these (SNAPSHOT.json marks it); only slot_b_entry.py accepts one")
     ap.add_argument("--no-verify", action="store_true", help="read each partition once (half the time, no cross-check)")
+    ap.add_argument("--allow-incomplete", action="store_true",
+                    help="allow unread tails in optional partitions (expdb, user_data); unread data is not backed up")
     args = ap.parse_args()
+    if args.chunk_mib <= 0:
+        ap.error("--chunk-mib must be positive")
+    out, loader = args.out.expanduser().resolve(), args.loader.expanduser().resolve()
+    if (out / "ARCHIVE.sha256").exists():
+        sys.exit("this folder already contains a sealed backup; choose a new folder")
     layout_text = LAYOUT.read_text()
     parts = parse_mtd(layout_text)
     if args.only:
@@ -148,30 +172,42 @@ def main():
             sys.exit(f"no such partition: {', '.join(unknown)}")
         parts = [p for p in parts if p["name"] in names]
     print(f"{len(parts)} partitions, {sum(p['size'] for p in parts) / 2**20:.0f} MiB"
-          f"{'' if args.no_verify else ', each read twice'}; writing to {args.out}")
-    args.out.mkdir(parents=True, exist_ok=True)
-    from read_by_name import connect, power_cycle_note, problems  # re-runs this script under the mtkclient venv when not frozen
-    os.chdir(args.out)  # mtkclient drops its hwparam/state files in the working directory
-    mtk = connect(args.out.resolve(), args.loader.resolve())
+          f"{'' if args.no_verify else ', each read twice'}; writing to {out}")
+    out.mkdir(parents=True, exist_ok=True)
+    import read_by_name  # re-runs this script under the mtkclient venv when not frozen
+    os.chdir(out)  # mtkclient drops its hwparam/state files in the working directory
+    mtk = read_by_name.connect(out, loader)
+    read_failed = False
     try:
         def read(p, path):
-            problems.attach()
-            return read_chunked(lambda addr, n, name: mtk.daloader.readflash(addr=addr, length=n, filename=name, parttype=None, display=False) is True,
-                                p, path, chunk=args.chunk_mib << 20, say=lambda m, **kw: print(m, flush=True, **kw))
-        sums = write_backup(args.out.resolve(), parts, read, verify=not args.no_verify)
+            nonlocal read_failed
+            read_by_name.problems.attach()
+            read_failed = True  # A transfer exception also leaves the download agent in an unknown state.
+            read_failed = not read_chunked(
+                lambda addr, n, name: mtk.daloader.readflash(addr=addr, length=n, filename=name, parttype=None, display=False) is True,
+                p, path, chunk=args.chunk_mib << 20, say=lambda m, **kw: print(m, flush=True, **kw))
+            return not read_failed
+
+        sums = write_backup(out, parts, read, verify=not args.no_verify, allow_incomplete=args.allow_incomplete)
     except NeedsRestart as stop:
         print(f"\n{stop}")
         sys.exit(3)
+    except RuntimeError as stop:
+        sys.exit(str(stop))
     finally:
-        power_cycle_note()
-        mtk.port.close()
-    archive = seal(args.out.resolve(), sums, layout_text)
+        if read_failed and read_by_name.LIVE is mtk:
+            read_by_name.release()
+        else:
+            read_by_name.power_cycle_note()
+            mtk.port.close()
     if args.only:
-        (args.out / "SNAPSHOT.json").write_text(json.dumps({"partitions": [p["name"] for p in parts]}))
-    print(f"{'snapshot' if args.only else 'backup'} complete: {len(sums)} partitions, archive {archive} ({sha256_file(archive)[:12]})")
-    if (args.out / "BACKUP-NOTES.txt").exists():
-        print("NOTE: " + (args.out / "BACKUP-NOTES.txt").read_text().splitlines()[-1] + "  (see BACKUP-NOTES.txt)")
-    problems.report()
+        (out / "SNAPSHOT.json").write_text(json.dumps({"partitions": [p["name"] for p in parts]}))
+    archive = seal(out, sums, layout_text)
+    status = "sealed with unread ranges" if (out / NOTES).exists() else "complete"
+    print(f"{'snapshot' if args.only else 'backup'} {status}: {len(sums)} partitions, archive {archive} ({sha256_file(archive)[:12]})")
+    if status != "complete":
+        print((out / NOTES).read_text().rstrip())
+    read_by_name.problems.report()
 
 
 if __name__ == "__main__":
