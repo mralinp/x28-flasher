@@ -66,6 +66,15 @@ DEFAULT_BACKUP = PRIVATE / "recovery" / "20261020-capture-prepared-20261021"
 
 # What a slot B write is pinned to by content (usb_backup.py --only reads just these: about 130 MiB instead of the whole board).
 SLOT_B_SNAPSHOT = ("proinfo", "misc", "rootfs_a", "rootfs_b", "boot_para")
+CHIP_IDENTITY = "chip-identity.json"
+
+
+def chip_identity(hwcode, meid):
+    """Return only the identity needed to bind a slot B snapshot to the live connection."""
+    if (not isinstance(hwcode, int) or hwcode <= 0 or not isinstance(meid, (bytes, bytearray))
+            or len(meid) != 16 or meid in (bytes(16), b'\xff' * 16)):
+        raise ValueError('no valid hardware code and MEID; cannot bind this connection to the backed-up unit')
+    return {"hwcode": hex(hwcode), "meid": meid.hex()}
 
 
 def backup_table(backup, partial=False):

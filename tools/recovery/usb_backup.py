@@ -16,7 +16,7 @@ import tarfile
 import time
 from pathlib import Path
 
-from common import fmt_eta, image_name, parse_mtd, sha256_file
+from common import CHIP_IDENTITY, SLOT_B_SNAPSHOT, chip_identity, fmt_eta, image_name, parse_mtd, sha256_file
 
 LAYOUT = Path(__file__).with_name("x28-mtd.txt")
 PARTIAL = "SHA256SUMS.partial"
@@ -126,12 +126,26 @@ def write_backup(out, parts, read, verify=True, say=print, *, allow_incomplete=F
     return sums
 
 
+def save_snapshot_chip(out, config):
+    """Bind a slot B snapshot before recording any partition, including when the GUI reuses a connection."""
+    path = out / CHIP_IDENTITY
+    chip = chip_identity(config.hwcode, config.meid)
+    if path.exists():
+        if json.loads(path.read_text()) != chip:
+            raise ValueError('this snapshot belongs to another unit; choose a new folder')
+    elif (out / PARTIAL).exists():
+        raise ValueError('unfinished snapshot has no recorded chip identity; choose a new folder')
+    else:
+        path.write_text(json.dumps(chip))
+
+
 def seal(out, sums, layout_text):
     """Write the files the guarded tools expect and the archive used as the second copy."""
     (out / "mtd.txt").write_text(layout_text)
     (out / "SHA256SUMS").write_text("".join(f"{d}  {r}\n" for d, r in sums))
     degraded = json.loads((out / DEGRADED).read_text()) if (out / DEGRADED).exists() else {}
     files = [*(rel for _, rel in sums), "mtd.txt", "SHA256SUMS"]
+    files.extend(name for name in ("SNAPSHOT.json", CHIP_IDENTITY) if (out / name).is_file())
     if degraded:
         (out / NOTES).write_text("Degraded backup: the following byte ranges were not read.\n"
                                  "They are filled with 0xFF as placeholders, not verified as erased.\n" + "".join(
@@ -173,12 +187,15 @@ def main():
         parts = [p for p in parts if p["name"] in names]
     print(f"{len(parts)} partitions, {sum(p['size'] for p in parts) / 2**20:.0f} MiB"
           f"{'' if args.no_verify else ', each read twice'}; writing to {out}")
-    out.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True, mode=0o700)
     import read_by_name  # re-runs this script under the mtkclient venv when not frozen
     os.chdir(out)  # mtkclient drops its hwparam/state files in the working directory
     mtk = read_by_name.connect(out, loader)
     read_failed = False
     try:
+        if args.only and {p['name'] for p in parts} == set(SLOT_B_SNAPSHOT):
+            save_snapshot_chip(out, mtk.config)
+
         def read(p, path):
             nonlocal read_failed
             read_by_name.problems.attach()
@@ -192,7 +209,7 @@ def main():
     except NeedsRestart as stop:
         print(f"\n{stop}")
         sys.exit(3)
-    except RuntimeError as stop:
+    except (RuntimeError, ValueError) as stop:
         sys.exit(str(stop))
     finally:
         if read_failed and read_by_name.LIVE is mtk:

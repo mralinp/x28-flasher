@@ -38,20 +38,26 @@ def crc(data):
 
 
 def parse(raw):
-    """[(peb_index, ec_header_fields, vol_id, lnum, sqnum)] for every non-empty PEB; vol_id None for an EC-only block."""
+    """One (peb_index, ec_header_fields, vol_id, lnum, sqnum) tuple per PEB, including erased blocks."""
+    if len(raw) % PEB:
+        raise ValueError('unaligned UBI image')
     out = []
     for i in range(len(raw) // PEB):
         b = raw[i * PEB:(i + 1) * PEB]
         if b == b"\xff" * PEB:
             out.append((i, None, None, None, None))
             continue
-        assert b[:4] == b"UBI#" and crc(b[:60]) == struct.unpack_from(">I", b, 60)[0], f"bad EC header in PEB {i}"
+        if b[:4] != b"UBI#" or crc(b[:60]) != struct.unpack_from(">I", b, 60)[0]:
+            raise ValueError(f"bad EC header in PEB {i}")
         ec, vid_off, data_off, seq = struct.unpack_from(">QIII", b, 8)
+        if not 64 <= vid_off <= data_off - 64 or data_off > PEB - 4:
+            raise ValueError(f"invalid UBI header offsets in PEB {i}")
         v = b[vid_off:vid_off + 64]
         if v[:4] != b"UBI!":
             out.append((i, (ec, vid_off, data_off, seq), None, None, None))
             continue
-        assert crc(v[:60]) == struct.unpack_from(">I", v, 60)[0], f"bad VID header in PEB {i}"
+        if crc(v[:60]) != struct.unpack_from(">I", v, 60)[0]:
+            raise ValueError(f"bad VID header in PEB {i}")
         out.append((i, (ec, vid_off, data_off, seq), *struct.unpack_from(">II", v, 8), struct.unpack_from(">Q", v, 40)[0]))
     return out
 
@@ -112,10 +118,14 @@ def main():
     ap.add_argument("--public-key", type=Path, required=True)
     ap.add_argument("--output", type=Path, required=True)
     args = ap.parse_args()
+    args.output.mkdir(parents=True, exist_ok=True)  # The wizard mounts an existing empty directory as /out.
+    if any(args.output.iterdir()):
+        ap.error("output folder is not empty")
     raw = args.image.read_bytes()
     assert len(raw) == 0x4000000, "expected a 64 MiB rootfs partition image"
     key = args.public_key.read_text().strip()
-    assert key.startswith(("ssh-ed25519 ", "ssh-rsa ", "ecdsa-")) and "PRIVATE" not in key, "not a public key"
+    if not key.startswith(("ssh-ed25519 ", "ssh-rsa ", "ecdsa-")) or len(key.splitlines()) != 1 or "PRIVATE" in key:
+        ap.error("expected one public SSH key")
     pebs = parse(raw)
     ecf = next(p[1] for p in pebs if p[2] == ROOTFS_DATA)
     leb = PEB - ecf[2]
@@ -144,10 +154,10 @@ def main():
         subprocess.run(["mkfs.ubifs", "-r", str(tree), "-m", str(MIN_IO), "-e", str(leb), "-c", str(reserved), "-F", "-U", "-o", str(t / "overlay.ubifs")], check=True)
         new, changed = splice(raw, (t / "overlay.ubifs").read_bytes(), leb)
         listing = subprocess.run(["find", str(tree), "-mindepth", "1"], capture_output=True, text=True).stdout.replace(str(tree), "").splitlines()
-    args.output.mkdir(parents=True)
-    (args.output / "rootfs_b-access.bin").write_bytes(new)
     kept = [i for i in range(len(raw) // PEB) if i not in changed]
     assert all(new[i * PEB:(i + 1) * PEB] == raw[i * PEB:(i + 1) * PEB] for i in kept)
+    with (args.output / "rootfs_b-access.bin").open("xb") as image:
+        image.write(new)
     report = {"source_sha256": hashlib.sha256(raw).hexdigest(), "output_sha256": hashlib.sha256(new).hexdigest(),
               "changed_pebs": changed, "untouched_pebs": len(kept), "overlay_entries": len(listing),
               "overlay": "the unit's own overlay files and directories plus the SSH pieces (whiteouts and trusted.overlay xattrs not carried over)",

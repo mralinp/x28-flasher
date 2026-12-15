@@ -19,7 +19,7 @@ import time
 
 import slot_b
 import slot_session as session
-from common import DEFAULT_BACKUP, PRIVATE, SLOT_B_SNAPSHOT, VENDOR_DA, ensure_venv, loaded_code_matches, sha256_file
+from common import CHIP_IDENTITY, DEFAULT_BACKUP, PRIVATE, SLOT_B_SNAPSHOT, VENDOR_DA, chip_identity, ensure_venv, loaded_code_matches, sha256_file
 from restore_entry import DA_HASH, check_uart, check_unit, host_identity, open_da, save
 from slot_entry import load_prior, verified_backup
 
@@ -42,7 +42,8 @@ def snapshot_names(backup):
 
 
 def load_inputs(backup, loader, mode, candidate_dir):
-    table, by_name = verified_backup(backup, loader, snapshot_names(backup))
+    _, by_name = verified_backup(backup, loader, snapshot_names(backup))
+    saved_chip = load_saved_chip(backup)
     images = {n: Path(by_name[n]['image']).read_bytes() for n in ('misc', 'rootfs_a', 'rootfs_b', 'boot_para')}
     if any(digest(images[n]) != by_name[n]['sha256'] for n in images):
         raise ValueError('backup image changed after verification')
@@ -56,12 +57,14 @@ def load_inputs(backup, loader, mode, candidate_dir):
         raise ValueError('candidate changes the static head of rootfs_b')
     candidate = full[session.ROOTFS_B_HEAD:]
     spec = slot_b.rootfs_b_tail_spec(digest(candidate), digest(original), digest(images['rootfs_a']), pins)
-    if mode == 'write':
+    if mode != 'restore':
         spec.validate(original, candidate)
     for name, addr, size, sha in spec.guards:
         p = by_name[name]
-        if name == 'rootfs_b':  # the static head only; the tail is the target
-            if p['offset'] != addr or size > p['size'] or digest(Path(p['image']).read_bytes()[:size]) != sha:
+        if name in slot_b.PREFIX_GUARDS:  # rootfs_b: the static head (the tail is the target); boot_a: the image extent
+            if p['offset'] != addr or size > p['size']:
+                raise ValueError('prefix guard identity mismatch: ' + name)
+            if (name == 'rootfs_b' or p['sha256'] is not None) and digest(Path(p['image']).read_bytes()[:size]) != sha:
                 raise ValueError('prefix guard identity mismatch: ' + name)
         elif (p['offset'], p['size']) != (addr, size) or (isinstance(sha, str) and p['sha256'] is not None and p['sha256'] != sha):
             raise ValueError('guard identity mismatch: ' + name)
@@ -73,19 +76,25 @@ def load_inputs(backup, loader, mode, candidate_dir):
     tools = b''.join((here / n).read_bytes() for n in names) + (here.parent / 'build' / 'stock_access.py').read_bytes()
     identity = {'target': spec.name, 'original': spec.original_sha, 'candidate': spec.candidate_sha, 'rootfs_a': digest(images['rootfs_a']),
                 'base': '', 'base_head': 0, 'da': DA_HASH, 'host': digest(host_identity().encode()), 'tools': digest(tools),
-                'unit': by_name['proinfo']['sha256']}
-    return by_name, original, candidate, spec, identity
+                'unit': by_name['proinfo']['sha256'], 'chip': digest(bytes.fromhex(saved_chip['meid']))}
+    return by_name, original, candidate, spec, identity, saved_chip
 
 
-def check_chip(run, backup):
-    """proinfo is identical on both owner units, so also require this connection's hwcode and meid to equal the backup's.
-    mtkclient writes hwparam.json into the working directory (the run folder) when it connects; a missing file stops the session."""
-    live, saved = run / 'hwparam.json', backup / 'hwparam.json'
-    if not live.is_file() or not saved.is_file():
-        raise ValueError('hwparam.json missing: cannot bind this connection to the backed-up unit')
-    want, got = json.loads(saved.read_text()), json.loads(live.read_text())
-    if not want.get('meid') or (str(want.get('hwcode')).lower(), str(want['meid']).lower()) != (str(got.get('hwcode')).lower(), str(got.get('meid')).lower()):
-        raise ValueError('this connection is not the unit the backup was taken from (meid/hwcode differ)')
+def load_saved_chip(backup):
+    path = backup / CHIP_IDENTITY
+    if not path.exists():
+        path = backup / 'hwparam.json'  # Older snapshots taken outside the desktop session.
+    try:
+        data = json.loads(path.read_text())
+        return chip_identity(int(str(data['hwcode']), 0), bytes.fromhex(data['meid']))
+    except (OSError, KeyError, TypeError, ValueError) as err:
+        raise ValueError('backup has no valid chip identity; take a fresh slot B snapshot') from err
+
+
+def check_chip(config, saved_chip):
+    """Use the live preloader identity, not a file in the current run folder; proinfo can be identical across units."""
+    if chip_identity(config.hwcode, config.meid) != saved_chip:
+        raise ValueError('this connection is not the unit the backup was taken from (MEID/hardware code differ)')
 
 
 def phrase(spec, mode, same_disk, no_uart):
@@ -111,7 +120,7 @@ def main():
         if (getattr(args, flag) is not None) != (flag in [w[0] for w in wanted]):
             raise ValueError(f'--{flag.replace("_", "-")} is {"required" if flag in [w[0] for w in wanted] else "not valid"} for {args.mode}')
     backup, loader = args.backup.resolve(strict=True), args.loader.resolve(strict=True)
-    parts, original, candidate, spec, identity = load_inputs(backup, loader, args.mode, args.candidate_dir.resolve(strict=True))
+    parts, original, candidate, spec, identity, saved_chip = load_inputs(backup, loader, args.mode, args.candidate_dir.resolve(strict=True))
     priors = {flag: load_prior(getattr(args, flag), {**identity}, spec, mode, verified) for flag, mode, verified in wanted}
     print(f'{args.mode}: rootfs_b overlay tail only at {spec.addr:#x}, {spec.size:#x} bytes; candidate {spec.candidate_sha[:12]}; no reboot or retry')
     print('the overlay is rebuilt from the unit\'s own files plus the SSH hook and your key; overlayfs whiteouts and xattrs are not carried over')
@@ -167,8 +176,8 @@ def main():
             raise ValueError('loaded XML implementation differs from verified host')
         if uart:
             check_uart(uart)
+        check_chip(mtk.config, saved_chip)
         check_unit(mtk.daloader, parts['proinfo'], run)
-        check_chip(run, backup)
         session.run_session(mtk.daloader, spec, original, candidate, run, mode=args.mode)
         receipt['status'] = 'VERIFIED'
         print('Target and guards verified. No reboot issued. Before any reboot check slot A\'s boot counter; do not reboot casually.')

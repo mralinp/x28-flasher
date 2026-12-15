@@ -203,5 +203,25 @@ class FancySelectTests(unittest.TestCase):
                 self.assertEqual(ui.select("Image now on slot A", [("None / not known", None), ("native-ubi", "dir"), ("Another folder...", "other")]), want)
 
 
+
+class SlotBRunTests(unittest.TestCase):
+    def test_root_access_does_not_require_uart(self):
+        fl = types.SimpleNamespace(cmd_flash_b=mock.Mock(return_value=0))
+        ui = types.SimpleNamespace(confirm=lambda msg, default: default)
+        with mock.patch.dict(wizard.os.environ, {"X28_UART_LOG": ""}), mock.patch.object(wizard, 'ask_path', return_value='DA.bin'):
+            self.assertEqual(wizard.flash_b(fl, ui, None, 'identical', 'candidate', backup=Path('snapshot')), 0)
+        self.assertTrue(fl.cmd_flash_b.call_args.args[0].no_uart)
+
+    def test_finds_the_runs_slot_b_entry_makes(self):
+        import tempfile
+        probe = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(probe))
+        for name in ("slot-rootfs_b_tail-identical-aaaa", "slot-rootfs_b_tail-write-bbbb", "slot-rootfs_a-identical-cccc"):
+            (probe / name).mkdir()
+            (probe / name / "receipt.json").write_text("{}")
+        (probe / "slot-rootfs_b_tail-identical-dddd").mkdir()  # no receipt: not a finished run
+        self.assertEqual([d.name for d in wizard.b_runs(probe, "identical")], ["slot-rootfs_b_tail-identical-aaaa"])
+        self.assertEqual([d.name for d in wizard.b_runs(probe, "write")], ["slot-rootfs_b_tail-write-bbbb"])
+
 if __name__ == "__main__":
     unittest.main()
