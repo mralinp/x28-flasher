@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 import package_ubi
 import sysupgrade_tar as s
-from test_package_ubi import image
+from tests.fixtures import ubi_image
 
 
 def sha(b): return hashlib.sha256(b).hexdigest()
@@ -22,7 +22,7 @@ def image_dir(root, ubi):
 class WrapTests(unittest.TestCase):
     def test_tarball_shape_and_hashes(self):
         with tempfile.TemporaryDirectory() as t:
-            t = Path(t); ubi = image(); out = t / 'x.tar'
+            t = Path(t); ubi = ubi_image(); out = t / 'x.tar'
             s.wrap(image_dir(t, ubi), out)
             with tarfile.open(out) as tar:
                 self.assertEqual(tar.getnames(), s.NAMES)
@@ -36,7 +36,7 @@ class WrapTests(unittest.TestCase):
 
     def test_refused(self):
         with tempfile.TemporaryDirectory() as t:
-            t = Path(t); ubi = image(); image_dir(t, ubi)
+            t = Path(t); ubi = ubi_image(); image_dir(t, ubi)
             with self.assertRaises(ValueError): s.wrap(t, t / 'manifest.json')  # output exists
             m = json.loads((t / 'manifest.json').read_text())
             (t / 'manifest.json').write_text(json.dumps({**m, 'ubi_sha256': '0' * 64}))

@@ -1,4 +1,4 @@
-"""The page's server: job output and prompts, and who may talk to it. Run: python3 tools/x28-flasher/test_gui.py"""
+"""The page's server: job output and prompts, and who may talk to it. Run: python -m unittest tests.desktop.test_gui"""
 import http.client
 import io
 import json
@@ -13,7 +13,7 @@ from contextlib import redirect_stdout
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "recovery"))
+from tests import TOOLS
 import gui  # noqa: E402
 
 PROMPT = "print('1) a'); print('2) b'); x = input('Pick [1]: '); print('got', x or '1')"
@@ -272,6 +272,22 @@ class ServerTests(unittest.TestCase):
         cookie = r.getheader("Set-Cookie").split(";")[0]
         self.assertEqual(self.call("GET", "/", {"Cookie": cookie})[0], 200)
 
+    def test_frontend_assets_require_login_and_have_browser_content_types(self):
+        cookie = {"Cookie": f"x28={self.app.token}"}
+        _, index, _ = self.call("GET", "/", cookie)
+        self.assertIn(b'<script type="module" src="/app.mjs">', index)
+        self.assertIn(b'href="/styles.css"', index)
+        for path, content_type in (("/app.mjs", "text/javascript"), ("/flash-view.mjs", "text/javascript"),
+                                   ("/release-view.mjs", "text/javascript"), ("/html.mjs", "text/javascript"),
+                                   ("/styles.css", "text/css")):
+            with self.subTest(path=path):
+                self.assertEqual(self.call("GET", path)[0], 403)
+                status, body, response = self.call("GET", path, cookie)
+                self.assertEqual(status, 200)
+                self.assertTrue(body)
+                self.assertEqual(response.getheader("Content-Type"), content_type + "; charset=utf-8")
+        self.assertEqual(self.call("GET", "/device_info.py", cookie)[0], 404)
+
     def test_other_hosts_and_origins_are_refused(self):
         cookie = {"Cookie": f"x28={self.app.token}"}
         self.assertEqual(self.call("GET", "/", {**cookie, "Host": "evil.example"})[0], 403)  # DNS rebinding
@@ -424,7 +440,7 @@ class LiveSessionProcessTests(unittest.TestCase):
             host.write_text(FAKE_HOST)
             sock = str(Path(d) / "s.sock")
             app = types.SimpleNamespace(session=None)
-            link = gui.SessionLink([sys.executable, str(host), sock, str(Path(__file__).resolve().parent)],
+            link = gui.SessionLink([sys.executable, str(host), sock, str(TOOLS / "x28-flasher")],
                                    {"X28_SESSION_KEY": "ab" * 32}, sock, app)
             self.addCleanup(link.disconnect, True)
             app.session = link

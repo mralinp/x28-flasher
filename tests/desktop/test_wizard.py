@@ -1,4 +1,4 @@
-"""Wizard helpers and the plain-prompt fallback (#272). Run: python3 tools/x28-flasher/test_wizard.py"""
+"""Wizard helpers and the plain-prompt fallback (#272). Run: python -m unittest tests.desktop.test_wizard"""
 import os
 import json
 import tempfile
@@ -8,9 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "recovery"))  # the wizard imports common lazily, as x28_flasher arranges
 import wizard  # noqa: E402
 
 

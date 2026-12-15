@@ -13,12 +13,14 @@ import types
 import unittest
 from unittest.mock import Mock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tests import TOOLS
+
+WRITE_VERIFY = TOOLS / 'recovery' / 'write_verify.py'
 stub = types.ModuleType('read_by_name')
 stub.connect = Mock(side_effect=AssertionError('real DA connection forbidden'))
 stub.problems = Mock()
 with patch.dict(sys.modules, {'read_by_name': stub}):
-    spec = importlib.util.spec_from_file_location('restore', Path(__file__).with_name('write_verify.py'))
+    spec = importlib.util.spec_from_file_location('restore', WRITE_VERIFY)
     restore = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(restore)
 
@@ -183,7 +185,7 @@ class RestoreTests(unittest.TestCase):
                 raise AssertionError('hardware import forbidden during dry-run')
             return real_import(name, *args, **kwargs)
 
-        spec = importlib.util.spec_from_file_location('dry_restore', Path(__file__).with_name('write_verify.py'))
+        spec = importlib.util.spec_from_file_location('dry_restore', WRITE_VERIFY)
         fresh = importlib.util.module_from_spec(spec)
         with patch('builtins.__import__', side_effect=deny_hardware), contextlib.redirect_stdout(io.StringIO()):
             spec.loader.exec_module(fresh)

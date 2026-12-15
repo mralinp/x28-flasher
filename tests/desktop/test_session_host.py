@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests import TOOLS
+
 import session_host
 
 
@@ -92,7 +94,7 @@ class HostProcessTests(unittest.TestCase):
         sock = str(d / "s.sock")
         tool = d / "tool.py"
         tool.write_text(script)
-        here = Path(__file__).resolve().parent
+        here = TOOLS / "x28-flasher"
         proc = subprocess.Popen([sys.executable, "-c", HOST, sock, "", str(here), str(here.parent / "recovery")], stdout=subprocess.PIPE, text=True,
                                 env={**os.environ, "X28_PRIVATE": str(d), "X28_SESSION_KEY": "ab" * 32})
         cmds = [{"kind": "script", "script": str(tool), "argv": ["a"], "id": "c1"}]

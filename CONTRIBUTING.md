@@ -25,13 +25,14 @@ No real modem is needed for ordinary unit tests. Hardware testing is separate an
 
 | Path | Purpose |
 |---|---|
-| `tools/x28-flasher/gui/index.html` | Shared desktop UI |
+| `tools/x28-flasher/gui/` | Desktop frontend: `index.html` is the shell, `styles.css` handles styling, `app.mjs` wires up the UI, and `*-view.mjs` render individual screens |
 | `tools/x28-flasher/gui.py`, `session_host.py` | Local API, jobs, prompts and the held USB session |
 | `tools/x28-flasher/native/` | macOS, Windows and Linux desktop windows |
 | `tools/x28-flasher/wizard.py`, `x28_flasher.py` | Terminal entry points and guided actions |
 | `tools/recovery/` | USB reads, backups, validation, write/read-back and recovery tools |
 | `tools/build/` | Image assembly and stock SSH integration |
 | `tools/firmware/` | Container definition and firmware inventory |
+| `tests/` | Python tests grouped by `build`, `recovery`, and `desktop`; JavaScript tests in `frontend` |
 | `.github/workflows/ci.yml` | Platform tests, builds, installers and releases |
 
 Firmware images and assembly bundles come from [zlt-x28-openwrt releases](https://github.com/mralinp/zlt-x28-openwrt/releases).
@@ -65,13 +66,11 @@ Do not replace the pinned mtkclient or edit its installed library by hand to byp
 
 ## Run tests
 
-Tests are standalone Python files. Run a relevant file while working, for example:
+Run tests from the repository root. For a focused test run:
 
 ```bash
-python3 tools/x28-flasher/test_gui.py
-python3 tools/recovery/test_slot_session.py
-node tools/x28-flasher/gui/test_releases.cjs  # UI rendering tests require Node.js
-node tools/x28-flasher/gui/test_flash.cjs
+python3 -m unittest tests.desktop.test_gui tests.recovery.test_slot_session
+node --test tests/frontend/*.test.mjs
 ```
 
 Image-assembly tests also need the firmware's package files. Download an `x28-assembly-*.tar.gz` asset from a
@@ -83,12 +82,8 @@ Run the full Python suite from the repo root (Bash; use Git Bash on Windows):
 
 ```bash
 export X28_OVERLAY=/absolute/path/to/extracted/overlay
-failed=0
-for test in tools/build/test_*.py tools/recovery/test_*.py tools/x28-flasher/test_*.py; do
-  python3 "$test" || failed=1
-done
-python3 tools/recovery/common.py || failed=1
-test "$failed" -eq 0
+python3 -m unittest discover -s tests -t .
+python3 tools/recovery/common.py  # recovery layout self-check
 ```
 
 These tests use fake devices and synthetic data. Do not point routine tests at a modem or add automatic hardware writes to CI.

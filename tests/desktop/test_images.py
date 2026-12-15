@@ -1,10 +1,9 @@
-"""Release download and local build commands (#285). Run: python3 tools/x28-flasher/test_images.py"""
+"""Release download and local build commands (#285). Run: python -m unittest tests.desktop.test_images"""
 import base64
 import hashlib
 import io
 import json
 import struct
-import sys
 import tarfile
 import tempfile
 import unittest
@@ -14,8 +13,7 @@ from unittest import mock
 import images
 
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "build"))
-from test_package_ubi import image as ubi_image  # a small valid X28 UBI image
+from tests.fixtures import ubi_image
 import signed_image as si
 
 
