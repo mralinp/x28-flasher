@@ -205,6 +205,13 @@ class FancySelectTests(unittest.TestCase):
 
 
 class SlotBRunTests(unittest.TestCase):
+    def test_root_access_does_not_require_uart(self):
+        fl = types.SimpleNamespace(cmd_flash_b=mock.Mock(return_value=0))
+        ui = types.SimpleNamespace(confirm=lambda msg, default: default)
+        with mock.patch.dict(wizard.os.environ, {"X28_UART_LOG": ""}), mock.patch.object(wizard, 'ask_path', return_value='DA.bin'):
+            self.assertEqual(wizard.flash_b(fl, ui, None, 'identical', 'candidate', backup=Path('snapshot')), 0)
+        self.assertTrue(fl.cmd_flash_b.call_args.args[0].no_uart)
+
     def test_finds_the_runs_slot_b_entry_makes(self):
         import tempfile
         probe = Path(tempfile.mkdtemp())

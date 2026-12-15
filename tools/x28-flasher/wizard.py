@@ -474,11 +474,11 @@ def flash_b(fl, ui, cfg, mode, candidate, backup=None):
             return 1
         chosen = ui.select(wanted[1], [(r.name, str(r)) for r in runs])
         prior, resume = (chosen, None) if mode == "write" else (None, chosen)
-    no_uart = ui.confirm("No UART adapter? Then there is no boot log if the image fails; the way back is a USB restore from your backup.", False)
+    use_uart = ui.confirm("Use a UART boot log? UART is optional; without it, keep the snapshot for USB recovery.", bool(os.environ.get("X28_UART_LOG")))
     print(f"\n  {mode}: {candidate}")
-    if not ui.confirm("Continue to the UART and the typed confirmation?", True):
+    if not ui.confirm("Continue to the typed confirmation?", True):
         return 0
-    args = argparse.Namespace(mode=mode, candidate_dir=str(candidate), backup=backup, loader=loader, backup_copy=None, no_uart=no_uart,
+    args = argparse.Namespace(mode=mode, candidate_dir=str(candidate), backup=backup, loader=loader, backup_copy=None, no_uart=not use_uart,
                               prior_identical=prior, resume=resume)
     code = fl.cmd_flash_b(args, ui)
     print("  " + (good("Done.") if code == 0 else bad(f"Stopped (exit {code}). The run folder above keeps the logs; nothing was retried.")))

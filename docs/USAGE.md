@@ -119,9 +119,9 @@ The images already in A and B remain unchanged. If the modem has no SSH access, 
 Optional, for a supported fresh unit still using stock firmware in slot B. It is **not required for a USB firmware flash**.
 Use it after taking a full backup if you need key-only root SSH on stock firmware, for example to manage boot order.
 
-The app reads a fresh snapshot of `proinfo`, `misc`, `rootfs_a`, `rootfs_b` and `boot_para`, builds an SSH-enabled image with Docker,
-rehearses, and writes only slot B's overlay tail. Choose an RSA public key from `~/.ssh`, or let it create `~/.ssh/x28_rsa`.
-It enables key-only SSH on port 22; Telnet is not offered. Keep the private key private.
+Start with a fresh snapshot of `proinfo`, `misc`, `rootfs_a`, `rootfs_b` and `boot_para` from this router. The app binds the snapshot to the router's chip identity, builds an SSH-enabled candidate with Docker, and requires a verified rehearsal before writing only slot B's overlay tail. The rehearsal itself rewrites the original bytes. **UART is optional**; without it you won't have a boot log if something goes wrong. Keep the snapshot for USB recovery.
+
+Choose an RSA public key from `~/.ssh`, or let the app create `~/.ssh/x28_rsa`. The stock server offers key-only SSH on ports 22 and 2222; Telnet is not offered. Keep the private key private and use Root Access on an isolated local link.
 Do not use this stock-overlay operation as a general replacement for flashing a new image.
 
 ## Read & verify
