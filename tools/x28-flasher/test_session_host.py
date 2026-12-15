@@ -17,6 +17,7 @@ class RunCommandTests(unittest.TestCase):
         self.assertEqual(self.run_script("pass\n"), 0)
         self.assertEqual(self.run_script("import sys\nsys.exit(3)\n"), 3)
         self.assertEqual(self.run_script("raise SystemExit('stopped: reason')\n"), 1)
+        self.assertEqual(self.run_script("raise SystemExit([])\n"), 1)
         self.assertEqual(self.run_script("raise RuntimeError('boom')\n"), 1)
 
     def test_environment_cwd_and_argv_are_restored_after_each_command(self):
@@ -40,6 +41,17 @@ class RunCommandTests(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             self.run_script("raise KeyboardInterrupt\n")
 
+    def test_action_results_become_numeric_exit_codes(self):
+        import types
+        import unittest.mock
+        wizard = types.ModuleType("wizard")
+        with unittest.mock.patch.dict(sys.modules, {"wizard": wizard}):
+            for result, expected in ((None, 0), (0, 0), (3, 3), (True, 1), ('guard identity mismatch: boot_a', 1), ('', 1)):
+                with self.subTest(result=result):
+                    wizard.run_action = lambda fl, action: result
+                    code = session_host.run_command(None, {"kind": "action", "action": "flash"})
+                    self.assertIs(type(code), int)
+                    self.assertEqual(code, expected)
 
 
 

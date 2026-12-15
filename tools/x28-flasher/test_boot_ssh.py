@@ -23,6 +23,18 @@ class BootTests(unittest.TestCase):
         self.assertEqual((env['X28_ASKPASS'], env['X28_PW']), ('1', 'secret'))
         self.assertNotIn('secret', ' '.join(run.call_args.args[0]))
 
+    def test_boot_order_refuses_a_changed_host_key_before_any_write(self):
+        refused = R(b'', 255)
+        refused.stderr = b'Host key verification failed.\n'
+        with patch.object(b.subprocess, 'run', return_value=refused) as run:
+            with self.assertRaisesRegex(b.BootError, 'Host key verification failed'):
+                b.set_slot('b', addr='192.168.0.1')
+        run.assert_called_once()
+        argv = run.call_args.args[0]
+        self.assertIn('StrictHostKeyChecking=accept-new', argv)
+        self.assertFalse(any(arg.startswith('UserKnownHostsFile=') for arg in argv))
+        self.assertEqual(argv[-1], b.READ)
+
     def test_plan_swaps_only_the_priorities(self):
         self.assertEqual(b.plan(REC, "b").hex(), "0e0000000f")
         self.assertEqual(b.plan("0e0000000f000101", "a").hex(), "0f0000000e")

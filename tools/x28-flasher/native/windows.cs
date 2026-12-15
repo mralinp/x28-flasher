@@ -91,12 +91,13 @@ sealed class FlasherWindow : Form
             backend = Process.Start(start);
             backend.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) {
                 if (e.Data == null) return;
-                Log(e.Data);
                 var match = Regex.Match(e.Data, @"^x28-flasher is (?:open|already running) at (http://127\.0\.0\.1:\d+/\?t=[A-Za-z0-9_-]+)$");
                 if (match.Success) {
                     if (selftest && e.Data.StartsWith("x28-flasher is already running"))
                         ready.TrySetException(new Exception("Close the existing flasher before running its native self-test."));
                     else ready.TrySetResult(new Uri(match.Groups[1].Value));
+                } else {
+                    Log(e.Data); // The startup URL contains the login token.
                 }
             };
             backend.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) { if (e.Data != null) Log(e.Data); };

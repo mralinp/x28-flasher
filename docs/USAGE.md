@@ -142,7 +142,7 @@ Consult the firmware project's hardware/recovery documentation before wiring an 
 | Device not found | Use a data cable, a working USB port and stable power; repeat the app's power-off / 10-second wait / power-on sequence. On Windows, the installer adds the UsbDk driver (one admin prompt); if it was declined, install `UsbDk_1.0.22_x64.msi` from github.com/daynix/UsbDk/releases, then power-cycle the modem (it is visible for only a few seconds); on Linux, check USB access permissions. |
 | No firmware listed | Refresh versions, optionally include betas, and check whether that release includes a signed image. |
 | Build / Root access fails | Install and start Docker. For Root access, also check `ssh-keygen` is available. |
-| Boot order cannot connect | The modem must be booted normally and reachable by root SSH; verify its address, SSH key or password and the host's OpenSSH client. |
+| Boot order cannot connect | The modem must be booted normally and reachable by root SSH. Use an isolated local connection: OpenSSH remembers the first host key in your normal `known_hosts` file and refuses a changed key. If the key changes after a reflash or router replacement, verify the new fingerprint on the router before updating the saved entry. |
 | A write stopped | Keep the run folder and logs. Do not blindly retry, change boot order or reboot. Check the firmware [recovery guide](https://github.com/mralinp/zlt-x28-openwrt/blob/main/docs/RECOVERY.md) and report the exact error with identifiers/secrets redacted. |
 
 Keep backups in the output folder you selected. New packaged backups default to **`~/x28-flasher/backups/`**;
@@ -153,7 +153,7 @@ USB run records and UART logs use **`~/x28-flasher/usb-probe/`**. Windows uses y
 - **macOS:** `~/Library/Logs/x28-flasher.log`
 
 When [reporting a problem](https://github.com/mralinp/x28-flasher/issues), include the app version, OS, action, slot if relevant and error text.
-Redact IMEI, MEID, serial numbers, MAC addresses, passwords and keys. Never attach a full firmware backup publicly.
+Redact IMEI, MEID, serial numbers, MAC addresses, passwords and keys. Logs from older app versions may also contain a private startup URL (`/?t=…`); redact it before sharing. Never attach a full firmware backup publicly.
 
 ## Terminal use
 

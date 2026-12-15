@@ -12,7 +12,9 @@ before = log.stat().st_size if log.exists() else 0
 try:
     result = subprocess.run([str(native), '--selftest'], timeout=90)
     assert result.returncode == 0, f'native self-test exited {result.returncode}'
-    assert b'native window selftest ok' in log.read_bytes()[before:]
+    startup_log = log.read_bytes()[before:]
+    assert b'native window selftest ok' in startup_log
+    assert b'/?t=' not in startup_log, 'native log contains a GUI login token'
     assert not (Path.home() / '.x28-flasher/running.json').exists(), 'native window left its backend running'
 except BaseException:
     if log.exists():

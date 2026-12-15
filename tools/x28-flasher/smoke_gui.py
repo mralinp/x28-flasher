@@ -39,18 +39,18 @@ with tempfile.TemporaryDirectory() as folder:
         job.stop(force=True)
         wait(lambda: job.code is not None)
     host = folder / 'host.py'
-    host.write_text("import queue, sys\nfrom session_host import listen, say\ncommands = queue.Queue()\nlisten(sys.argv[1], commands)\nsay('X28SESSION connected')\nwhile True:\n    cmd = commands.get()\n    if cmd['kind'] == 'quit': break\n    say('X28DONE %s 0' % cmd['id'])\n")
+    host.write_text("import queue, sys\nfrom session_host import listen, say\ncommands = queue.Queue()\nlisten(sys.argv[1], commands)\nsay('X28SESSION connected')\nwhile True:\n    cmd = commands.get()\n    if cmd['kind'] == 'quit': break\n    say(f\"X28DONE {cmd['id']} {cmd['status']}\")\n")
     sock = str(folder / 'session.sock')
     app = types.SimpleNamespace(session=None)
     link = gui.SessionLink(command(host) + [sock], {'X28_SESSION_KEY': 'ab' * 32}, sock, app)
     app.session = link
     try:
-        for _ in range(2):
+        for status, expected in [('guard identity mismatch: boot_a', 1), (3, 3), (0, 0)]:
             job = gui.RunJob('smoke', link)
             link.active = job
-            assert link.submit({'kind': 'smoke', 'id': job.id})
+            assert link.submit({'kind': 'smoke', 'id': job.id, 'status': status})
             wait(lambda: job.code is not None)
-            assert job.code == 0, job.lines
+            assert job.code == expected, (job.code, job.lines)
         assert link.connected
         link.disconnect()
         assert link.code == 0

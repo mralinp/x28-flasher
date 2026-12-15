@@ -30,7 +30,8 @@ def run_command(fl, cmd):
     os.environ.update({k: str(v) for k, v in (cmd.get("env") or {}).items()})
     try:
         if cmd["kind"] == "action":
-            return __import__("wizard").run_action(fl, cmd["action"]) or 0
+            code = __import__("wizard").run_action(fl, cmd["action"])
+            return int(code) if isinstance(code, int) else int(code is not None)
         script = str(Path(cmd["script"]).resolve())
         sys.argv = [script, *cmd.get("argv", [])]
         sys.path.insert(0, str(Path(script).parent))
@@ -43,10 +44,12 @@ def run_command(fl, cmd):
             runpy.run_path(script, run_name="__main__")
         return 0
     except SystemExit as done:
-        if isinstance(done.code, str):
-            print(done.code, flush=True)
-            return 1
-        return done.code or 0
+        if done.code is None:
+            return 0
+        if isinstance(done.code, int):
+            return int(done.code)
+        print(done.code, flush=True)
+        return 1
     except KeyboardInterrupt:
         raise
     except BaseException:

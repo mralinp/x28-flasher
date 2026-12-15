@@ -35,7 +35,7 @@ def ssh(target, cmd, stdin=None, timeout=60, pw=""):
     if sys.platform == 'win32' and getattr(sys, 'frozen', False):
         # Windows OpenSSH cannot execute the shell-script helper; the bundled binary answers instead.
         env.update(SSH_ASKPASS=sys.executable, X28_ASKPASS='1')
-    argv = ["ssh", "-p", str(port), "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR",
+    argv = ["ssh", "-p", str(port), "-o", "StrictHostKeyChecking=accept-new", "-o", "LogLevel=ERROR",
             "-o", "ConnectTimeout=5", "-o", "PubkeyAcceptedAlgorithms=+ssh-rsa", "-o", "HostKeyAlgorithms=+ssh-rsa",  # the stock dropbear only knows ssh-rsa
              "-o", "NumberOfPasswordPrompts=1", "-o", "PreferredAuthentications=publickey,password,keyboard-interactive"]
     for key in (Path.home() / ".ssh" / "router",):
