@@ -157,6 +157,7 @@ class SessionLink(Job):
 
     def __init__(self, argv, env, sock, app):
         self.sock, self.app, self.active, self.connected, self._marker = sock, app, None, False, None
+        self.closing = False
         self._prefix, self.session_key = "", env.get("X28_SESSION_KEY", "")
         super().__init__("session", argv, env)
         threading.Thread(target=self._reap, daemon=True).start()
@@ -189,6 +190,9 @@ class SessionLink(Job):
         self.relay(out)
 
     def _handle(self, text):
+        if text == "X28SESSION disconnected":
+            self.connected, self.closing = False, True
+            return
         if text == "X28SESSION connected":
             self.connected = True
         elif self.active:
@@ -316,7 +320,8 @@ def build_command(fl, action, params, loader):
         if not out:
             raise ValueError("choose a folder for the backup")
         return script_cmd(fl, fl.RECOVERY / "usb_backup.py", ["--out", out, "--loader", loader] + ([] if params.get("twice", True) else ["--no-verify"])
-                          + (["--chunk-mib", str(int(params["chunk"]))] if params.get("chunk") else []))
+                          + (["--chunk-mib", str(int(params["chunk"]))] if params.get("chunk") else [])
+                          + (["--allow-incomplete"] if params.get("allow_incomplete") is True else []))
     if action == "build":
         import wizard
         if params.get("source") != "release" and (problem := wizard.backup_problem(str(params.get("backup") or ""))):
@@ -408,9 +413,11 @@ class App:
                 if not Path(loader).is_file():
                     raise ValueError(f"download agent not found: {loader}")
                 self.config().set("loader", loader)
+            if action == "backup" and (out := str(params.get("out") or "").strip()):
+                params = {**params, "out": str(Path(out).expanduser().resolve())}  # The USB session has a different working directory.
             argv = build_command(self.fl, action, params, loader)
             if action == "backup":
-                self.config().set("backup", str(params["out"]).strip())  # Build looks for finished backups here, and beside the usual places
+                self.config().set("backup", params["out"])
             env = {"X28_RECOVERY": str(self.fl.RECOVERY)}
             if action == "flash":
                 env["X28_FLASH"] = json.dumps({**{k: str(params.get(k) or "") or None for k in ("mode", "candidate", "backup", "copy", "prior", "slot", "backup_rootfs")},
@@ -426,7 +433,7 @@ class App:
                     except ValueError:
                         pass
             if action in SESSION_ACTIONS:  # one process holds the modem connection: only the first action needs a power cycle
-                link = self.session if self.session and self.session.code is None else self.new_session(loader)
+                link = self.session if self.session and not self.session.closing and self.session.code is None else self.new_session(loader)
                 job = RunJob(action, link, on_line)
                 link.active = job
                 self.jobs[job.id] = self.current = job
@@ -496,10 +503,15 @@ class App:
         in_venv = fl.FROZEN or os.path.realpath(sys.prefix) == os.path.realpath(MTK_HOME / "venv")
         setup = {"mtkclient": fl.FROZEN or fl.VENV_PY.exists(), "restart": not in_venv and fl.VENV_PY.exists(), "libusb": fl.FROZEN or have_libusb(), "usbdk": have_usbdk(),
                  "python": bool(fl.FROZEN or find_python()), "brew": bool(find_brew()), "mac": sys.platform == "darwin"}
+        saved_backup = self.config().get("backup")
+        resume = bool(saved_backup and (Path(saved_backup) / "SHA256SUMS.partial").is_file()
+                      and not (Path(saved_backup) / "ARCHIVE.sha256").is_file())
         return {"version": app_version(), "frozen": fl.FROZEN, "setup": setup, "ports": ports, "loader": {"path": loader, "ok": Path(loader).is_file()},
-                "backup_out": str(fl.default_backup_dir()), "backup_dir": self.config().get("backup") or str(DEFAULT_BACKUP),
+                "backup_out": saved_backup if resume else str(fl.default_backup_dir()), "backup_resume": resume,
+                "backup_dir": saved_backup or str(DEFAULT_BACKUP),
                 "images": images, "info": self.info, "build": self.build_inputs(), "uart": self.uart_status(),
-                "session": {"state": "connected" if self.session.connected else "connecting"} if self.session and self.session.code is None else None,
+                "session": {"state": "connected" if self.session.connected else "connecting"}
+                if self.session and not self.session.closing and self.session.code is None else None,
                 "job": {"id": job.id, "kind": job.kind, "running": job.code is None} if job else None}
 
 

@@ -70,6 +70,12 @@ class FakeFl:
 
 
 class CommandTests(unittest.TestCase):
+    def test_incomplete_backup_requires_an_explicit_checkbox(self):
+        for value in (None, False, 'true', True):
+            with self.subTest(value=value):
+                argv = gui.build_command(FakeFl, 'backup', {'out': 'backup', 'allow_incomplete': value}, 'loader')
+                self.assertEqual('--allow-incomplete' in argv, value is True)
+
     def test_build_needs_a_finished_backup_and_a_release(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
@@ -192,6 +198,22 @@ class SetupTests(unittest.TestCase):
             self.assertNotIn('"hi"', run.call_args[0][0][-1])
 
 
+class BackupStateTests(unittest.TestCase):
+    def test_backup_state_selects_an_unfinished_folder_but_never_a_sealed_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder)
+            app = gui.App(types.SimpleNamespace(FROZEN=True, default_backup_dir=lambda: out / 'new'))
+            (out / 'SHA256SUMS.partial').touch()
+            with unittest.mock.patch.object(app, 'config', return_value={'backup': str(out)}), \
+                 unittest.mock.patch.object(app, 'loader_path', return_value='loader'), \
+                 unittest.mock.patch.object(app, 'build_inputs', return_value={}):
+                self.assertEqual(app.state()['backup_out'], str(out))
+                self.assertTrue(app.state()['backup_resume'])
+                (out / 'ARCHIVE.sha256').touch()
+                self.assertEqual(app.state()['backup_out'], str(out / 'new'))
+                self.assertFalse(app.state()['backup_resume'])
+
+
 class RunningTests(unittest.TestCase):
     def test_file_only_startup_keeps_login_token_out_of_stdout(self):
         mock = unittest.mock
@@ -312,6 +334,15 @@ class LiveSessionTests(unittest.TestCase):
         self.assertFalse(any("X28" in line for line in job.lines))
         self.assertEqual(job.code, 3)
         self.assertIsNone(link.active)
+
+    def test_a_paused_backup_marks_the_link_unusable_before_finishing(self):
+        link = self.link()
+        job = gui.RunJob('backup', link)
+        link.active, link.connected = job, True
+        link.feed(f'{gui.MARK}X28SESSION disconnected\n{gui.MARK}X28DONE {job.id} 3\n')
+        self.assertTrue(link.closing)
+        self.assertFalse(link.connected)
+        self.assertEqual(job.code, 3)
 
     def test_output_in_the_same_chunk_as_its_end_marker_is_not_lost(self):
         link = self.link()

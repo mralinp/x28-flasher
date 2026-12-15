@@ -71,7 +71,9 @@ def hold(mtk):
     stub.LIVE = mtk
     mtk.port.close = lambda *a: log.append("close ignored")
 def release():
-    log.append("released")
+    if stub.LIVE is not None:
+        stub.LIVE = None
+        log.append("released")
 stub.connect, stub.hold, stub.release = connect, hold, release
 sys.modules["read_by_name"] = stub
 import session_host
@@ -82,17 +84,22 @@ sys.exit(code)
 
 
 class HostProcessTests(unittest.TestCase):
-    def test_connects_once_runs_commands_and_quits(self):
-        import json, socket, subprocess, time
-        d = Path(tempfile.mkdtemp())
+    def run_host(self, script, *, quit_after):
+        import subprocess, time
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        d = Path(folder.name)
         sock = str(d / "s.sock")
         tool = d / "tool.py"
-        tool.write_text("import sys\nprint('tool ran', sys.argv[1:])\n")
+        tool.write_text(script)
         here = Path(__file__).resolve().parent
         proc = subprocess.Popen([sys.executable, "-c", HOST, sock, "", str(here), str(here.parent / "recovery")], stdout=subprocess.PIPE, text=True,
                                 env={**os.environ, "X28_PRIVATE": str(d), "X28_SESSION_KEY": "ab" * 32})
+        cmds = [{"kind": "script", "script": str(tool), "argv": ["a"], "id": "c1"}]
+        if quit_after:
+            cmds.append({"kind": "quit", "id": "q"})
         try:
-            for cmd in ({"kind": "script", "script": str(tool), "argv": ["a"], "env": {}, "id": "c1"}, {"kind": "quit", "id": "q"}):
+            for cmd in cmds:
                 for attempt in range(100):
                     try:
                         session_host.send_command(sock, cmd, "ab" * 32)
@@ -104,10 +111,20 @@ class HostProcessTests(unittest.TestCase):
             out, _ = proc.communicate(timeout=20)
         finally:
             proc.kill()
+            proc.wait()
+        return out
+
+    def test_connects_once_runs_commands_and_quits(self):
+        out = self.run_host("import sys\nprint('tool ran', sys.argv[1:])\n", quit_after=True)
         self.assertIn(session_host.MARK + "X28SESSION connected", out)
         self.assertIn("tool ran ['a']", out)
         self.assertIn(session_host.MARK + "X28DONE c1 0", out)
         self.assertIn("EXIT 0 ['released']", out)  # closed for real only at the end, once
+
+    def test_host_exits_after_a_tool_releases_the_connection(self):
+        out = self.run_host('import read_by_name\nread_by_name.release()\nraise SystemExit(3)\n', quit_after=False)
+        self.assertLess(out.index(session_host.MARK + 'X28SESSION disconnected'), out.index(session_host.MARK + 'X28DONE c1 3'))
+        self.assertIn("EXIT 3 ['released']", out)
 
 
 if __name__ == "__main__":

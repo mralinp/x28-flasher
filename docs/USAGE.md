@@ -46,7 +46,11 @@ When finished, click **Disconnect**, then power-cycle the modem to boot normally
 
 Choose a writable output folder, such as a new folder under Documents, and let the job finish. Do not use a protected application-install folder.
 The app reads partitions twice and checks their hashes.
-A stopped backup can be resumed; an incomplete folder is not a finished recovery backup.
+A stopped backup can be resumed by selecting the same folder. A partial run without the final archive checksum is not a finished backup.
+
+If a read repeatedly fails, **Allow an incomplete backup of optional partitions** (`--allow-incomplete` for `usb_backup.py`) can keep a readable prefix of `user_data`. The existing crash-log exception (`expdb`) still works without the option. Boot, firmware, device configuration, identity, calibration and unknown partitions must read in full. An empty read still fails. If another partition remains after a tolerated fault, power-cycle and resume with the same folder and option.
+
+A sealed degraded archive includes `DEGRADED.json` and `BACKUP-NOTES.txt`. The marked ranges contain `0xFF` placeholders, not bytes verified as erased. The archive checksum verifies the file, not the missing NAND contents. A degraded archive cannot recover the unread data.
 
 Copy the finished backup to another disk. It contains device-specific data, so **do not share it publicly or use another unit's backup**.
 

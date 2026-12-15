@@ -349,6 +349,8 @@ function viewBackup() {
       : `<label class="f"><span class="lbl">Vendor download agent (DA_BR.bin)</span><span style="display:flex;gap:8px"><input type="text" id="bk-loader" value="${esc(st.loader.path)}"><button type="button" class="btn" data-act="browse" data-target="bk-loader" data-kind="file" style="flex:none;height:40px">Browse…</button></span></label>
       <div class="warn">The download agent was not found. It is not shipped; choose your copy.</div>`}
     <label class="chk"><input class="sw" type="checkbox" id="bk-twice" checked><span>Read every partition twice (about twice as long, recommended)</span></label>
+    <label class="chk"><input class="sw" type="checkbox" id="bk-incomplete"><span>Allow an incomplete backup of optional partitions. Unread user data will not be recoverable from this backup.</span></label>
+    ${st.backup_resume ? `<div class="mut">The last unfinished backup is selected. Keep this folder to resume it.</div>` : ""}
     <div><button class="primary" data-act="backup" ${busy() ? "disabled" : ""}>Start backup</button></div>
   </div>
   ${S.job && S.job.kind === "backup" ? consoleHtml() : ""}
@@ -591,7 +593,7 @@ document.addEventListener("click", async (e) => {
   }
   if (a === "pw-next") return pwNext();
   if (a === "pw-cancel") { if (S.pw && S.pw.timer) clearInterval(S.pw.timer); S.pw = null; return go("home"); }
-  if (a === "backup") return openPower("backup", { out: $("#bk-out").value, loader: $("#bk-loader")?.value, twice: $("#bk-twice").checked });
+  if (a === "backup") return openPower("backup", { out: $("#bk-out").value, loader: $("#bk-loader")?.value, twice: $("#bk-twice").checked, allow_incomplete: $("#bk-incomplete").checked });
   if (a === "bd-beta") { S.bdBeta = t.checked; return drawView(); }
   if (a === "fl-source") {
     S.flSlot = document.querySelector('input[name="fl-slot"]:checked')?.value || "a";

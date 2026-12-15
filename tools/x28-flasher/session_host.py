@@ -131,11 +131,13 @@ def main(fl, sock, loader):
     try:  # a stop ends the session (KeyboardInterrupt); the page sees the process exit
         read_by_name.hold(read_by_name.connect(out, Path(loader) if loader else None))
         say("X28SESSION connected")
-        while True:
+        while read_by_name.LIVE is not None:
             cmd = commands.get()
             if cmd["kind"] == "quit":
                 break
             code = run_command(fl, cmd)
+            if read_by_name.LIVE is None:
+                say("X28SESSION disconnected")  # A tool released a failed connection; don't reuse it for the next job.
             say(f"X28DONE {cmd['id']} {code}")
     except KeyboardInterrupt:
         print("\nstopped: the connection to the modem is closed. Power-cycle the modem to connect again.", flush=True)
