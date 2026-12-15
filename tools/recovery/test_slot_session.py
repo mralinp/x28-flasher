@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Fake-DA tests only: never import USB or connect to a device."""
+import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -386,7 +387,7 @@ class BaseModeTests(FakeDA):
 
 
 class UnitPinTests(unittest.TestCase):
-    """Per-unit pins come from a verified backup (#318); the boot chain stays pinned for every unit."""
+    """Per-unit pins come from a verified backup (#318). The boot chain stays pinned unless a backup supplies its own (chain_pins)."""
     SECOND_UNIT_RECORD = bytes.fromhex('00414230ffffffff0e0001010f000101')  # the second unit's real stock misc record
 
     @staticmethod
@@ -444,23 +445,84 @@ class UnitPinTests(unittest.TestCase):
         self.assertEqual(s.common_guards(), s.COMMON)
         self.assertEqual(s.rootfs_a_spec('a' * 64).original_sha, s.ROOTFS_A_SHA)
 
-    def test_spec_uses_the_unit_pins_but_keeps_the_boot_chain_pinned(self):
+    def test_spec_uses_the_unit_pins_and_whichever_chain_the_backup_holds(self):
         pins = s.unit_pins(self.images(self.SECOND_UNIT_RECORD))
         spec = s.rootfs_a_spec('c' * 64, pins=pins)
         guards = {g[0]: g[3] for g in spec.guards}
         self.assertEqual((spec.original_sha, guards['misc'], guards['boot_para'], guards['rootfs_b']),
                          (pins['rootfs_a'], pins['misc'], pins['boot_para'], pins['rootfs_b_head']))
         first = {g[0]: g[3] for g in s.rootfs_a_spec('c' * 64).guards}
-        for name in ('boot_a', 'boot_b', 'lk_a', 'lk_b', 'tee_a', 'tee_b', 'rootfs_sig_a', 'rootfs_sig_b', 'proinfo'):
-            self.assertEqual(guards[name], first[name], name)
         for name in ('misc', 'boot_para', 'rootfs_b'):
             self.assertNotEqual(guards[name], first[name], name)
+        for name in s.CHAIN:  # without a chain of its own a backup still gets the first unit's, and is refused if it is another unit's
+            self.assertEqual(guards[name], first[name], name)
+        own = {'boot_a': '1' * 64, 'boot_b': '1' * 64, 'lk_a': '2' * 64, 'lk_b': '2' * 64, 'tee_a': '3' * 64, 'tee_b': '3' * 64,
+               'rootfs_sig_a': '4' * 64, 'rootfs_sig_b': '4' * 64, 'md1dsp_a': '5' * 64, 'md1dsp_b': '5' * 64, 'mcf1_a': '6' * 64,
+               'mcf1_b': '6' * 64, 'mcf2_a': '7' * 64, 'mcf2_b': '7' * 64, 'proinfo': '8' * 64}
+        guards = {g[0]: g[3] for g in s.rootfs_a_spec('c' * 64, pins={**pins, 'chain': own}).guards}
+        self.assertEqual({name: guards[name] for name in s.CHAIN}, own)
+        self.assertEqual((guards['misc'], guards['boot_para']), (pins['misc'], pins['boot_para']))  # per-unit pins are untouched
 
     def test_candidate_may_not_be_this_units_own_stock_image(self):
         pins = s.unit_pins(self.images(self.SECOND_UNIT_RECORD))
         for bad in (pins['rootfs_a'], pins['rootfs_b']):
             with self.assertRaises(ValueError):
                 s.rootfs_a_spec(bad, pins=pins)
+
+
+def boot_image(version=b'4.19.205'):
+    """A boot image the way chain_pins reads it: Android header (2048-byte pages), then the gzip-packed kernel with its banner."""
+    kernel = b'\0' * 64 + b'Linux version ' + version + b' (test@host) #0 SMP' + b'\0' * 64
+    packed = gzip.compress(kernel)
+    header = bytearray(2048)
+    header[:8], header[8:12], header[36:40] = b'ANDROID!', len(packed).to_bytes(4, 'little'), (2048).to_bytes(4, 'little')
+    return bytes(header) + packed
+
+
+class ChainPinTests(unittest.TestCase):
+    """The chain of the unit in front of the tools comes from its own verified backup, with the checks that make it safe to accept."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.boot = Path(self.temp.name) / 'boot_a.bin'
+        self.boot.write_bytes(boot_image())
+        self.table = {name: {'sha256': H(name[:-2].encode()), 'size': 16} for name in s.CHAIN}  # boot_a and boot_b share one image
+        self.table['boot_a']['image'] = str(self.boot)
+        self.table['proinfo']['sha256'] = H(b'\xff' * 16)  # blank on every unit seen
+
+    def test_the_chain_is_this_unit_s_own_hashes_and_the_first_unit_s_is_the_reference(self):
+        chain = s.chain_pins(self.table)
+        self.assertEqual(chain, {name: p['sha256'] for name, p in self.table.items()})
+        self.assertEqual(tuple(chain), s.CHAIN)
+        self.assertEqual({g[0]: g[3] for g in s.COMMON if g[0] in s.REFERENCE_CHAIN}, s.REFERENCE_CHAIN)
+        guards = s.common_guards({'boot_para': 'b' * 64, 'rootfs_b_head': 'c' * 64, 'chain': chain})
+        self.assertEqual({g[0]: g[3] for g in guards if g[0] in chain}, chain)
+
+    def test_slots_that_do_not_carry_the_same_chain_are_refused(self):
+        self.table['lk_b']['sha256'] = 'x' * 64
+        with self.assertRaisesRegex(ValueError, 'lk_a and lk_b differ'):
+            s.chain_pins(self.table)
+
+    def test_a_blank_chain_partition_is_refused(self):
+        for blank in (b'\xff', b'\0'):
+            self.table['tee_a']['sha256'] = self.table['tee_b']['sha256'] = H(blank * 16)
+            with self.assertRaisesRegex(ValueError, 'tee_a is blank'):
+                s.chain_pins(self.table)
+
+    def test_the_kernel_must_be_the_one_the_stock_modules_are_built_for(self):
+        for image, text in ((boot_image(b'5.10.1'), 'kernel 5.10.1'), (b'ANDROID!' + b'\x1f\x8b\0\0', 'kernel unknown'),
+                            (boot_image()[:2048], 'kernel unknown')):
+            self.boot.write_bytes(image)
+            with self.assertRaisesRegex(ValueError, text):
+                s.chain_pins(self.table)
+
+    def test_the_banner_is_found_plain_packed_or_behind_a_header(self):
+        banner = b'Linux version 4.19.205 (x)'
+        self.assertEqual(s.kernel_version(b'\0' * 9 + banner), '4.19.205')
+        self.assertEqual(s.kernel_version(gzip.compress(b'\0' * 10 + banner)), '4.19.205')
+        self.assertEqual(s.kernel_version(boot_image()), '4.19.205')
+        self.assertIsNone(s.kernel_version(b'\xff' * 4096))
 
 
 if __name__ == '__main__':

@@ -76,6 +76,8 @@ Plain A/B flashes validate the input image and write source, then read the targe
 They do **not** require the existing target to match the old backup or compare all neighbouring partitions. Some recovery/base-image tools retain additional checks.
 A rehearsal is optional, not an automatic dry run before every flash. The tools do not retry or reboot the modem automatically.
 
+An image flash checks the boot chain against fixed hashes, the first unit's. A backup with another chain is accepted when both slots carry the same images and the kernel is 4.19.205: the checks then use that backup's own hashes, and only an image built from that same backup (**Build from my backup**) is written to it. A release download is refused on such a unit.
+
 A stopped write is not a successful flash. Keep its run folder and logs; follow the [troubleshooting notes](#troubleshooting) rather than retrying blindly.
 
 ### Restore a backup rootfs

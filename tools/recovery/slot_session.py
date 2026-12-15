@@ -5,10 +5,12 @@ No connect, retry, erase, slot-switch, reboot or generic image/range option exis
 attested entry command and separate approval; merging this file approves nothing. See
 docs/research/rootfs-a-write-plan.md.
 """
+import functools
 import hashlib
 import json
 import os
 import re
+import zlib
 from pathlib import Path
 import sys
 import tempfile
@@ -76,8 +78,9 @@ def validate_misc(original, candidate):
 MODEM_SIDE = (('proinfo', 0x600000, 0x100000, 'f5fb04aa5b882706b9309e885f19477261336ef76a150c3b4d3489dfac3953ec'), ('md1dsp_a', 0x10000000, 0xa00000, '1bfda52e00b6a792e4b2c47abb7d7efc3ed5cea8f97e4dcd18e816b0e758bbb0'), ('md1dsp_b', 0x1c600000, 0xa00000, '1bfda52e00b6a792e4b2c47abb7d7efc3ed5cea8f97e4dcd18e816b0e758bbb0'),
               ('mcf1_a', 0x6d00000, 0x800000, 'c01bb4545be6644cb666943b501d20ecc447208b25ad06879e7a29bb70c32351'), ('mcf1_b', 0x7d00000, 0x800000, 'c01bb4545be6644cb666943b501d20ecc447208b25ad06879e7a29bb70c32351'),
               ('mcf2_a', 0x7500000, 0x800000, '6762592011405cc420e001697b0d245b8a01871f7934f2b132b4ca9d231bd154'), ('mcf2_b', 0x8500000, 0x800000, '6762592011405cc420e001697b0d245b8a01871f7934f2b132b4ca9d231bd154'))
-# What differs between units (docs/research/flash-other-units.md): rootfs, misc and boot_para. The boot chain, modem side and
-# slot-selection layout above stay pinned for every unit: a unit without them is refused.
+# What differs between units (docs/research/flash-other-units.md): rootfs, misc and boot_para. Upstream keeps the boot chain, modem
+# side and slot-selection layout above pinned for every unit and refuses a unit without them. slot_entry.py instead takes the chain
+# of the unit in front of it from its own verified backup (chain_pins): see built_from() there for what an image must then match.
 FIRST_UNIT = {'rootfs_a': ROOTFS_A_SHA, 'rootfs_b': ROOTFS_B_SHA, 'rootfs_b_head': ROOTFS_B_HEAD_SHA, 'misc': MISC_SHA, 'boot_para': BOOT_PARA}
 ROOTFS_B_HEAD = 0x2000000
 MISC_B_SELECTED = re.compile(rb'\x00AB0\xff\xff\xff\xff\x0e\x00\x01[\x00\x01]\x0f\x00\x01[\x00\x01]')  # per-slot priority, tries, successful, verity flag
@@ -110,15 +113,66 @@ def misc_boots_b(misc):
     return rec[:8] == b'\x00AB0\xff\xff\xff\xff' and rec[12] > rec[8] and rec[13] < 6  # and B has tries left (the preloader switches slots at 6)
 
 
+# The chain partitions whose A and B copies must be byte-identical, and the first unit's values of all of them.
+CHAIN_PAIRS = (('boot', 'boot_a', 'boot_b'), ('lk', 'lk_a', 'lk_b'), ('tee', 'tee_a', 'tee_b'), ('rootfs_sig', 'rootfs_sig_a', 'rootfs_sig_b'),
+               ('md1dsp', 'md1dsp_a', 'md1dsp_b'), ('mcf1', 'mcf1_a', 'mcf1_b'), ('mcf2', 'mcf2_a', 'mcf2_b'))
+CHAIN = (*[n for _, a, b in CHAIN_PAIRS for n in (a, b)], 'proinfo')
+REFERENCE_CHAIN = {'boot_a': BOOT_SHA, 'boot_b': BOOT_SHA, 'lk_a': LK_A, 'lk_b': LK_A, 'tee_a': TEE_A, 'tee_b': TEE_A,
+                   'rootfs_sig_a': ROOTFS_SIG, 'rootfs_sig_b': ROOTFS_SIG, **{name: sha for name, _, _, sha in MODEM_SIDE}}
+KERNEL_VERSION = '4.19.205'  # the only kernel stage_native.py takes stock modules of, and the one first_boot.py records
+
+
 def common_guards(pins=FIRST_UNIT):
-    return (('boot_a', 0x11500000, 0x2000000, BOOT_SHA), ('rootfs_sig_a', 0x13500000, 0x100000, ROOTFS_SIG),
-            ('rootfs_sig_b', 0x1fb00000, 0x100000, ROOTFS_SIG), ('boot_para', 0x8e00000, 0x200000, pins['boot_para']),
-            ('lk_a', 0x11200000, 0x200000, LK_A), ('tee_a', 0x11400000, 0x100000, TEE_A),
-            ('boot_b', 0x1db00000, 0x2000000, BOOT_SHA), ('rootfs_b', 0x1fc00000, ROOTFS_B_HEAD, pins['rootfs_b_head']),
-            ('lk_b', 0x1d800000, 0x200000, LK_A), ('tee_b', 0x1da00000, 0x100000, TEE_A), *MODEM_SIDE)
+    chain = pins.get('chain', REFERENCE_CHAIN)  # this unit's own (slot_entry.py), else the first unit's
+    fixed = lambda name, addr, size: (name, addr, size, chain[name])
+    return (fixed('boot_a', 0x11500000, 0x2000000), fixed('rootfs_sig_a', 0x13500000, 0x100000),
+            fixed('rootfs_sig_b', 0x1fb00000, 0x100000), ('boot_para', 0x8e00000, 0x200000, pins['boot_para']),
+            fixed('lk_a', 0x11200000, 0x200000), fixed('tee_a', 0x11400000, 0x100000),
+            fixed('boot_b', 0x1db00000, 0x2000000), ('rootfs_b', 0x1fc00000, ROOTFS_B_HEAD, pins['rootfs_b_head']),
+            fixed('lk_b', 0x1d800000, 0x200000), fixed('tee_b', 0x1da00000, 0x100000), *tuple(fixed(*g[:3]) for g in MODEM_SIDE))
 
 
 COMMON = common_guards()
+
+
+@functools.lru_cache(maxsize=None)
+def _blank(size):
+    return digest(b'\xff' * size), digest(b'\0' * size)
+
+
+def kernel_version(boot):
+    """'4.19.205' from the banner of the kernel in a boot image: plain text, or gzip-packed behind an Android boot header.
+    None when there is no banner."""
+    data = boot
+    if boot[:8] == b'ANDROID!':  # kernel_size at 8, page_size at 36, both little-endian; the kernel starts on the first page
+        data = boot[int.from_bytes(boot[36:40], 'little'):][:int.from_bytes(boot[8:12], 'little')]
+    if data[:2] == b'\x1f\x8b':
+        try:
+            data = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(data)
+        except zlib.error:
+            return None
+    found = re.search(rb'Linux version (\d+\.\d+\.\d+)', data)
+    return found[1].decode() if found else None
+
+
+def chain_pins(by_name):
+    """The boot chain and modem side of THIS unit as {partition: sha256}, from `by_name`, the partition index of a verified backup.
+    Kept from the constants they replace: both slots carry the same chain (the image boots from either slot) and none of it is blank.
+    Added: the kernel in the backup's boot_a image must be KERNEL_VERSION, because the stock modules of an image built from this
+    backup have to load on it. proinfo only names the unit; it is blank on every unit seen."""
+    chain = {}
+    for _, a, b in CHAIN_PAIRS:
+        if by_name[a]['sha256'] != by_name[b]['sha256']:
+            raise ValueError(f'{a} and {b} differ: the two slots of this unit do not carry the same {a[:-2]}')
+        for name in (a, b):
+            if by_name[name]['sha256'] in _blank(by_name[name]['size']):
+                raise ValueError(f'{name} is blank in this backup')
+            chain[name] = by_name[name]['sha256']
+    chain['proinfo'] = by_name['proinfo']['sha256']
+    version = kernel_version(Path(by_name['boot_a']['image']).read_bytes())
+    if version != KERNEL_VERSION:
+        raise ValueError(f'boot_a holds kernel {version or "unknown"}, not {KERNEL_VERSION}: stock modules built from this backup would not load')
+    return chain
 
 
 def rootfs_a_spec(candidate_sha, base_sha='', base_head=0, pins=FIRST_UNIT):
