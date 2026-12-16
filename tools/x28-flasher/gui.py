@@ -44,6 +44,12 @@ INFO_PREFIX = "X28INFO "
 class Job:
     """One child process. Output is kept as finished lines plus the unfinished tail (a prompt or a progress bar)."""
 
+    allow_incomplete = False
+
+    def summary(self):
+        return {"id": self.id, "kind": self.kind, "running": self.code is None,
+                "allow_incomplete": self.allow_incomplete}
+
     def __init__(self, kind, argv, env=None, on_line=None):
         self.id, self.kind, self.lines, self.tail, self.code = secrets.token_hex(4), kind, [], "", None
         self.cond, self.on_line = threading.Condition(), on_line
@@ -443,6 +449,7 @@ class App:
             if action in SESSION_ACTIONS:  # one process holds the modem connection: only the first action needs a power cycle
                 link = self.session if self.session and not self.session.closing and self.session.code is None else self.new_session(loader)
                 job = RunJob(action, link, on_line)
+                job.allow_incomplete = action == "backup" and "--allow-incomplete" in argv
                 link.active = job
                 self.jobs[job.id] = self.current = job
                 threading.Thread(target=link.submit, args=(session_command(argv, env, job.id),), daemon=True).start()
@@ -520,7 +527,7 @@ class App:
                 "images": images, "info": self.info, "build": self.build_inputs(), "uart": self.uart_status(),
                 "session": {"state": "connected" if self.session.connected else "connecting"}
                 if self.session and not self.session.closing and self.session.code is None else None,
-                "job": {"id": job.id, "kind": job.kind, "running": job.code is None} if job else None}
+                "job": job.summary() if job else None}
 
 
 def app_version():
@@ -613,7 +620,7 @@ def make_handler(app):
                 data = self.body()
                 if path == ["api", "job"]:
                     job = app.start_job(data.get("action"), data)
-                    return self.reply(200, {"id": job.id})
+                    return self.reply(200, job.summary())
                 if len(path) == 4 and path[:2] == ["api", "job"] and path[2] in app.jobs:
                     job = app.jobs[path[2]]
                     if path[3] == "input":

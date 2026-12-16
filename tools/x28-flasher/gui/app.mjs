@@ -216,8 +216,8 @@ const doneHint = (j) =>
     ? "Power-cycle the board before the next step."
     : "";
 
-function watch(id, kind) {
-  state.job = { id, kind, lines: [], tail: "", code: null };
+function watch({ id, kind, allow_incomplete }) {
+  state.job = { id, kind, allow_incomplete, lines: [], tail: "", code: null };
   if (state.es) state.es.close();
   const es = (state.es = new EventSource(`/api/job/${id}/stream`));
   es.onmessage = async (e) => {
@@ -249,8 +249,7 @@ function watch(id, kind) {
 }
 async function start(action, params = {}) {
   try {
-    const { id } = await api("/api/job", { action, ...params });
-    watch(id, action);
+    watch(await api("/api/job", { action, ...params }));
     return true;
   } catch (e) {
     alert(e.message);
@@ -380,6 +379,7 @@ function pwNext() {
 }
 
 function viewBackup() {
+  const running = busy() && state.job.kind === "backup";
   const st = state.st,
     i = st.info,
     rows = (i && i.table) || [];
@@ -394,7 +394,7 @@ function viewBackup() {
       <div class="warn">The download agent was not found. It is not shipped; choose your copy.</div>`
     }
     <label class="chk"><input class="sw" type="checkbox" id="bk-twice" checked><span>Read every partition twice (about twice as long, recommended)</span></label>
-    <label class="chk"><input class="sw" type="checkbox" id="bk-incomplete"><span>Allow an incomplete backup of optional partitions. Unread user data will not be recoverable from this backup.</span></label>
+    <label class="chk"><input class="sw" type="checkbox" id="bk-incomplete" ${running ? "disabled" : ""} ${running && state.job.allow_incomplete ? "checked" : ""}><span>Allow an incomplete backup of optional partitions. Unread user data will not be recoverable from this backup.</span></label>
     ${st.backup_resume ? `<div class="mut">The last unfinished backup is selected. Keep this folder to resume it.</div>` : ""}
     <div><button class="primary" data-act="backup" ${busy() ? "disabled" : ""}>Start backup</button></div>
   </div>
@@ -942,7 +942,7 @@ document.addEventListener("submit", async (e) => {
   const j = state.st.job; // the server holds the job: a reloaded page picks a running one up again
   if (j && j.running) {
     state.screen = jobScreen(j.kind);
-    watch(j.id, j.kind);
+    watch(j);
   }
   drawView();
 })();
