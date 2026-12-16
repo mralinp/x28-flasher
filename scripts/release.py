@@ -2,6 +2,7 @@
 
     python3 scripts/release.py check-title "feat(build): attach rootfs to releases"
     python3 scripts/release.py next-version
+    python3 scripts/release.py release-needed
     python3 scripts/release.py selftest
 
 Versions follow SemVer and are derived from Conventional Commits since the
@@ -70,6 +71,14 @@ def commit_messages(since):
     return [m for m in _git("log", "--format=%B%x00", revision).split("\x00") if m.strip()]
 
 
+def release_needed(tag):
+    """Compare with the last release, not the last push: failed builds must not lose pending app changes."""
+    return tag is None or bool(_git(
+        "diff", "--name-only", tag, "HEAD", "--", "tools/", ".github/requirements-build.txt",
+        "LICENSE", "LICENSES/",
+    ).strip())
+
+
 def selftest():
     assert is_conventional("feat(build): attach rootfs") and is_conventional("fix!: drop x")
     assert not is_conventional("Update README") and not is_conventional("feat:missing space")
@@ -94,6 +103,9 @@ def main(argv):
         tag = latest_tag()
         current = tag[1:] if tag else None
         print(next_version(current, commit_messages(tag)))
+        return 0
+    if argv == ["release-needed"]:
+        print("true" if release_needed(latest_tag()) else "false")
         return 0
     if argv == ["selftest"]:
         selftest()

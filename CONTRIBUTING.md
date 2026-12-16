@@ -170,7 +170,7 @@ Build output (`dist/`, `build-x28-flasher/`, `bh/`) and private data are git-ign
 
 ## Releases and licensing
 
-After a merge to `main`, CI derives the next version from Conventional Commits, tests the desktop packages and UBI parser, and publishes only after all CI jobs in the release workflow pass. Versions below 1.0 are GitHub pre-releases. See [`scripts/release.py`](scripts/release.py).
+After a merge to `main`, CI tests the desktop packages and UBI parser. It publishes only when all release jobs pass and app or packaging inputs differ from the last release tag. Docs, tests, and scanner-only changes do not publish releases on their own. Versions are derived from Conventional Commits; versions below 1.0 are GitHub pre-releases. See [`scripts/release.py`](scripts/release.py).
 
 New releases include GitHub build provenance for the uploaded assets. To verify an installer against the publishing workflow, run:
 
