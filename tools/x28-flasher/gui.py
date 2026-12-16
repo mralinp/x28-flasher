@@ -28,6 +28,14 @@ if os.name != "nt":
 
 FROZEN = getattr(sys, "frozen", False)
 ASSETS = (Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent) / "gui"
+STATIC = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+    **{f"/{name}.mjs": (f"{name}.mjs", "text/javascript; charset=utf-8")
+       for name in ("app", "flash-view", "html", "release-view")},
+    "/fonts/inter.woff2": ("fonts/inter.woff2", "font/woff2"),
+    "/fonts/jetbrains-mono.woff2": ("fonts/jetbrains-mono.woff2", "font/woff2"),
+}
 WIZARD_ACTIONS = ("build", "test", "read")  # read-only wizard steps, run with plain prompts
 WRITE_ACTIONS = ("flash", "access", "rescue")  # steps that write the board: refused unless the page sent the risk acceptance
 INFO_PREFIX = "X28INFO "
@@ -560,10 +568,9 @@ def make_handler(app):
                 return self.reply(302, headers=[("Location", "/"), ("Set-Cookie", f"x28={app.token}; HttpOnly; SameSite=Strict; Path=/")])
             if not self.allowed(False):
                 return self.reply(403, b"Open the address that x28-flasher printed in the terminal.", "text/plain")
-            if url.path == "/":
-                return self.reply(200, (ASSETS / "index.html").read_bytes(), "text/html; charset=utf-8")
-            if url.path in ("/fonts/inter.woff2", "/fonts/jetbrains-mono.woff2"):
-                return self.reply(200, (ASSETS / url.path.strip("/")).read_bytes(), "font/woff2")
+            if url.path in STATIC:
+                filename, content_type = STATIC[url.path]
+                return self.reply(200, (ASSETS / filename).read_bytes(), content_type)
             if url.path == "/api/state":
                 return self.reply(200, app.state())
             if url.path == "/api/boot":

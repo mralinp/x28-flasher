@@ -82,12 +82,11 @@ jobs:
 
       - name: Unit tests
         run: |
-          # Every file runs, then the job fails if any did: one run shows all failures (a platform's first failure hid the rest, #100).
-          bad=
-          for t in tools/build/test_*.py tools/recovery/test_*.py tools/x28-flasher/test_*.py; do ${{ matrix.py }} "$t" || bad="$bad $t"; done
-          ${{ matrix.py }} tools/recovery/common.py || bad="$bad common.py"
-          for t in tools/x28-flasher/gui/test_*.cjs; do node "$t" || bad="$bad $t"; done
-          [ -z "$bad" ] || { echo "::error::failed:$bad"; exit 1; }
+          bad=0
+          ${{ matrix.py }} -m unittest discover -s tests -t . || bad=1
+          ${{ matrix.py }} tools/recovery/common.py || bad=1
+          node --test tests/frontend/*.test.mjs || bad=1
+          exit "$bad"
 
       - name: Pinned mtkclient
         run: |

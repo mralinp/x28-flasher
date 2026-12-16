@@ -1,14 +1,8 @@
-"""Identity values from productinfo pages. Run: python3 tools/x28-flasher/test_device_info.py"""
+"""Identity values from productinfo pages. Run: python -m unittest tests.desktop.test_device_info"""
 import sys
 import unittest
 from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "recovery"))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import os  # noqa: E402
-
-os.environ.setdefault("X28_MTKCLIENT", str(Path.cwd()))  # device_info runs ensure_venv at import
-from unittest import mock  # noqa: E402
+from unittest import mock
 
 with mock.patch("common.ensure_venv"), mock.patch.dict(sys.modules, {"read_by_name": mock.MagicMock()}):
     import device_info  # noqa: E402

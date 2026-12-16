@@ -7,6 +7,10 @@ import subprocess
 import tempfile
 import unittest
 
+from tests import TOOLS
+
+SCRIPT = TOOLS / 'build' / 'x28-killswitch.sh'
+
 FAKE = '''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
@@ -50,7 +54,7 @@ class KillSwitchTests(unittest.TestCase):
                     for family in ('iptables', 'ip6tables'):
                         (root / ('state-'+family)).unlink()
                     enabled = '1'
-                subprocess.run(['sh', str(Path(__file__).with_name('x28-killswitch.sh'))],
+                subprocess.run(['sh', str(SCRIPT)],
                                env=dict(env, ENABLED=enabled), check=True)
                 for family, protocol in (('iptables', 'icmp'), ('ip6tables', 'ipv6-icmp')):
                     state = json.loads((root / ('state-'+family)).read_text())
@@ -72,7 +76,7 @@ class KillSwitchTests(unittest.TestCase):
             for name in ('uci', 'iptables', 'ip6tables'):
                 (root / name).write_text(FAKE); (root / name).chmod(0o755)
             env = dict(os.environ, PATH=tmp+os.pathsep+os.environ['PATH'], STATE=tmp+'/state-', ENABLED='1')
-            run = lambda psw2: subprocess.run(['sh', str(Path(__file__).with_name('x28-killswitch.sh'))],
+            run = lambda psw2: subprocess.run(['sh', str(SCRIPT)],
                                               env=dict(env, PSW2=json.dumps(psw2)), check=True)
             state = lambda: json.loads((root / 'state-iptables').read_text())['x28_killswitch']
             run(None)  # before Passwall2 starts: no PSW2 chain, only the reject
