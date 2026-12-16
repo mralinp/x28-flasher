@@ -28,6 +28,9 @@ with tempfile.TemporaryDirectory() as folder:
     folder = Path(folder)
     for filename, _ in gui.STATIC.values():
         assert (gui.ASSETS / filename).stat().st_size > 0, filename
+    paused = folder / 'paused.py'
+    paused.write_text('raise SystemExit(3)\n')
+    assert subprocess.run(command(paused)).returncode == 3
     tool = folder / 'prompt.py'
     tool.write_text("import sys\nassert sys.stdin.isatty() and sys.stdout.isatty()\nanswer = input('Confirm: ')\nassert answer == 'WRITE test'\nprint('confirmed', flush=True)\n")
     job = gui.Job('smoke', command(tool))
