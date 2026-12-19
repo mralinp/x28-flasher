@@ -37,7 +37,7 @@ def main():
             (out / dest).write_bytes(sdk.read(src))
     csc = Path(os.environ['WINDIR']) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     subprocess.run([str(csc), '/nologo', '/target:winexe', '/platform:x64',
-                    f'/out:{out / "X28 Flasher.exe"}', '/reference:System.Windows.Forms.dll',
+                    f'/win32icon:{HERE / "assets/AppIcon.ico"}', f'/out:{out / "X28 Flasher.exe"}', '/reference:System.Windows.Forms.dll',
                     '/reference:System.Drawing.dll', '/reference:System.Net.Http.dll', '/reference:System.Web.Extensions.dll',
                     f'/reference:{out / "Microsoft.Web.WebView2.Core.dll"}',
                     f'/reference:{out / "Microsoft.Web.WebView2.WinForms.dll"}', str(HERE / 'native/windows.cs')], check=True)
