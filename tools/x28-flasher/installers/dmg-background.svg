@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="816" viewBox="0 0 680 408">
+  <title>X28 Flasher — drag the app into Applications</title>
+  <defs>
+    <linearGradient id="board" x2="100%" y2="65%"><stop stop-color="#101c32"/><stop offset=".6" stop-color="#163448"/><stop offset="1" stop-color="#19535b"/></linearGradient>
+    <linearGradient id="surface" x2="100%" y2="85%"><stop stop-color="#fafcfb"/><stop offset="1" stop-color="#d6ece8"/></linearGradient>
+    <pattern id="vias" width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".8" fill="#7ac9ba" opacity=".36"/></pattern>
+    <g id="pin"><path d="M0 0v-13m8 13v-13m8 13v-13m8 13v-13m8 13v-13" stroke="#94d3c5" stroke-width="3.5"/></g>
+  </defs>
+  <rect width="680" height="408" fill="url(#surface)"/>
+  <rect width="680" height="144" fill="url(#board)"/>
+  <path d="M440 0h240v144H328z" fill="url(#vias)"/>
+  <!-- Copper traces converge on the X28 package. -->
+  <g fill="none" stroke="#57a79f" stroke-width="1.6" stroke-linejoin="round">
+    <path d="M411 0l34 34h46l33 33h36m-120-67 23 23h41l32 32h24M482 0l14 14h28l29 29h15M418 144l41-41h38l26-26h37m-105 67 27-27h28l29-29h21m72-35h19l29-29m-48 40h29l19-19m-48 30h36l12 12m-48 0h23l25 25"/>
+    <circle cx="410" cy="0" r="4"/><circle cx="417" cy="144" r="4"/>
+  </g>
+  <g transform="translate(596 70) rotate(-12)">
+    <use href="#pin" transform="translate(-16 -27)"/><use href="#pin" transform="rotate(90) translate(-16 -27)"/><use href="#pin" transform="rotate(180) translate(-16 -27)"/><use href="#pin" transform="rotate(270) translate(-16 -27)"/>
+    <rect x="-30" y="-30" width="60" height="60" rx="7" fill="#122638" stroke="#72b9ae" stroke-width="2"/>
+    <path d="m-14-14 7 7m14 14 7 7m0-28-7 7m-14 14-7 7" fill="none" stroke="#e7f1ee" stroke-linecap="round" stroke-width="7"/>
+    <path d="m0-5 5 5-5 5-5-5z" fill="#2dd4bf"/>
+  </g>
+  <g font-family="Helvetica Neue, Helvetica, sans-serif"><text x="42" y="70" font-size="44" font-weight="bold" fill="#fff">X28 Flasher</text><text x="44" y="109" font-size="21" fill="#c9eee7">Drag X28 Flasher into Applications.</text></g>
+  <g fill="none" stroke="#13776c" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M245 239h46l13-13h62l13 13h54m-12-12 12 12-12 12"/><circle cx="239" cy="239" r="5"/></g>
+  <path d="M43 346h594" stroke="#aac7c3"/>
+  <text x="43" y="378" font-family="Helvetica Neue, Helvetica, sans-serif" font-size="16" fill="#324e58">Once copied, eject this disk and open the app from Applications.</text>
+</svg>

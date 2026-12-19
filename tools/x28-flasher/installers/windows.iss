@@ -3,6 +3,8 @@
 AppName=X28 Flasher
 AppVersion={#Version}
 AppPublisher=mralinp
+SetupIconFile=..\assets\AppIcon.ico
+UninstallDisplayIcon={app}\X28 Flasher.exe
 DefaultDirName={autopf}\X28 Flasher
 DefaultGroupName=X28 Flasher
 OutputDir={#Out}

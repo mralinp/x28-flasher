@@ -117,10 +117,17 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           python3 tools/x28-flasher/build_app.py
-          hdiutil create -volname "X28 Flasher" -srcfolder "dist/X28 Flasher.app" -ov -format UDZO X28-Flasher-macos-arm64.dmg
+          bh/venv/bin/python -m pip install dmgbuild==1.6.5
+          artwork="$RUNNER_TEMP/x28-background.png"
+          sips -s format png tools/x28-flasher/installers/dmg-background.svg --out "${artwork%.png}@2x.png"
+          sips -z 408 680 "${artwork%.png}@2x.png" --out "$artwork"
+          bh/venv/bin/dmgbuild -s tools/x28-flasher/installers/dmg-settings.py -D background="$artwork" "X28 Flasher" X28-Flasher-macos-arm64.dmg
           MOUNT="$(mktemp -d)"
           trap 'hdiutil detach "$MOUNT"' EXIT
           hdiutil attach -readonly -nobrowse -mountpoint "$MOUNT" X28-Flasher-macos-arm64.dmg
+          test "$(readlink "$MOUNT/Applications")" = /Applications
+          tiffutil -info "$MOUNT/.background.tiff" 2>&1 | grep '1360'
+          test -s "$MOUNT/.DS_Store"
           codesign --verify --deep --strict "$MOUNT/X28 Flasher.app"
           B="$MOUNT/X28 Flasher.app/Contents/Resources/backend/x28-flasher"
           "$B" --selftest
