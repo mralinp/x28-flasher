@@ -269,6 +269,7 @@ class PolicyTests(unittest.TestCase):
         self.assertIn('Conffiles:\n /etc/config/fstab '+f.digest(b'mine\n')+'\nStatus:',status)
         self.assertEqual(tree['etc/rc.d/S99x28-leds'][0].linkname,'../init.d/x28-leds');self.assertIn('etc/rc.d/S05x28-wifi-l1',tree)
         self.assertEqual(tree['etc/rc.d/S97x28-kmods'][0].linkname,'../init.d/x28-kmods')
+        self.assertEqual(tree['etc/rc.d/K10x28-kmods'][0].linkname,'../init.d/x28-kmods')  # zlt-x28-openwrt#674
         self.assertEqual(tree['etc/rc.d/S99x28-packages-restore'][0].linkname,'../init.d/x28-packages-restore')  # zlt-x28-openwrt #654
         self.assertEqual(tree['etc/rc.d/S13x28-wanlog'][0].linkname,'../init.d/x28-wanlog')  # zlt-x28-openwrt #667
         self.assertEqual(tree['etc/init.d/x28-switch'][1],b'#!/bin/sh /etc/rc.common\nSTART=18\n');self.assertEqual(tree['etc/rc.d/S18x28-switch'][0].linkname,'../init.d/x28-switch')  # the package's script, not the generated one
@@ -310,6 +311,7 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(tree['usr/lib/opkg/info/kmod-ipt-socket.list'][1].decode().split(),['/lib/modules/x28/'+m+'.ko' for m in ('nf_socket_ipv4','nf_socket_ipv6','xt_socket')])
         loader=tree['etc/init.d/x28-kmods'][1].decode()
         self.assertEqual(tree['etc/rc.d/S97x28-kmods'][0].linkname,'../init.d/x28-kmods')
+        self.assertEqual(tree['etc/rc.d/K10x28-kmods'][0].linkname,'../init.d/x28-kmods')  # zlt-x28-openwrt#674
         # dependencies before their users, every packaged module in the list
         order=loader.split("MODS='")[1].split("'")[0].split()
         self.assertLess(order.index('x28_udp_lookup'),order.index('nf_socket_ipv4'));self.assertLess(order.index('nf_tproxy_ipv6'),order.index('xt_TPROXY'))

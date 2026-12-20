@@ -521,8 +521,9 @@ config dhcp 'wan'
         put('usr/lib/opkg/status',tree['usr/lib/opkg/status'][1].decode().rstrip('\n')+'\n\n'+record+'Status: install user installed\n')
         put(f'usr/lib/opkg/info/{package}.control',record)
         put(f'usr/lib/opkg/info/{package}.list',''.join(f'/lib/modules/x28/{p.name}\n' for p in paths))
-    if kmods:put('etc/init.d/x28-kmods',(KMODS/'x28-kmods.init').read_text(),0o755);enable(97,'x28-kmods')
-    if packaged:enable(97,'x28-kmods')  # its ipk is installed below
+    if kmods:put('etc/init.d/x28-kmods',(KMODS/'x28-kmods.init').read_text(),0o755);enable(97,'x28-kmods',10)
+    # K10: an orderly shutdown runs its stop(), so reboots are not counted as failed module loads (zlt-x28-openwrt#674)
+    if packaged:enable(97,'x28-kmods',10)  # its ipk is installed below
     def record(control,files,scripts=(),conffiles=()):
         name=re.search(r'^Package: (.+)$',control,re.M).group(1)
         # opkg keeps a config file's hash in the status record; an upgrade or removal leaves the file alone if it changed.
